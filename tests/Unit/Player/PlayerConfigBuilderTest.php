@@ -49,7 +49,7 @@ it('emits schema version 1 with the media source and defaults', function (): voi
     expect($config)->toMatchArray([
         'scarlettConfigVersion' => 1,
         'mode' => 'module',
-        'playerVersion' => '1.27.1',   // the validated default
+        'playerVersion' => '1.28.1',   // the validated default
         'mediaId' => 'video-1',
         'source' => ['src' => 'https://media.example.test/video-1.m3u8', 'isLive' => false, 'duration' => 120.0],
         'poster' => null,
@@ -92,7 +92,7 @@ it('wires analytics from the beacon route, the media id and the beacon key', fun
         'apiKey' => TestCase::BEACON_KEY,
         'videoTitle' => null,
         'isLive' => false,
-        // From the 1.20.0 gate (the default pin is 1.27.1) the flags are explicit.
+        // From the 1.20.0 gate (the default pin is 1.28.1) the flags are explicit.
         'anonymous' => false,
         'respectDoNotTrack' => false,
     ]);
@@ -328,7 +328,7 @@ it('maps to embed data attributes using only README names', function (): void {
     ]);
 
     // The published embed README for the pinned player (tests/Fixtures/embed/attributes/).
-    $readme = (string) file_get_contents(__DIR__.'/../../Fixtures/embed/attributes/1.27.1/README.md');
+    $readme = (string) file_get_contents(__DIR__.'/../../Fixtures/embed/attributes/1.28.1/README.md');
 
     foreach (array_keys($attributes) as $name) {
         expect($readme)->toContain("`{$name}`");
@@ -461,7 +461,7 @@ it('emits clips, chapters and captions as the embed README attributes, in the mo
         ->and(json_decode($attributes['data-captions'], true))->toEqual($module['captions']['sources'])
         ->and(json_decode($attributes['data-captions'], true)[0])->toBe(['language' => 'en', 'label' => 'English', 'src' => 'https://cdn.example.test/en.vtt', 'default' => true]);
 
-    $readme = (string) file_get_contents(__DIR__.'/../../Fixtures/embed/attributes/1.27.1/README.md');
+    $readme = (string) file_get_contents(__DIR__.'/../../Fixtures/embed/attributes/1.28.1/README.md');
 
     foreach (array_keys($attributes) as $name) {
         expect($readme)->toContain("`{$name}`");
@@ -479,8 +479,8 @@ it('names the addon files the embed config needs, beside the bundle and in its f
     $both = ScarlettPlayer::for('video-1')->mode('embed')->withClips()->withChapters([])->withCaptions([]);
 
     expect($both->embedAddonUrls())->toBe([
-        'https://cdn.example.test/scarlett-player/v1.27.1/embed.addon.chapters.js',
-        'https://cdn.example.test/scarlett-player/v1.27.1/embed.addon.clips.js',
+        'https://cdn.example.test/scarlett-player/v1.28.1/embed.addon.chapters.js',
+        'https://cdn.example.test/scarlett-player/v1.28.1/embed.addon.clips.js',
     ])
         ->and(ScarlettPlayer::for('video-1')->mode('embed')->withCaptions([])->embedAddonUrls())->toBe([])
         ->and(ScarlettPlayer::for('video-1')->withClips()->embedAddonUrls())->toBe([]);
@@ -554,7 +554,7 @@ it('loads none of the 1.28.0 addons for an older pin or one that is not major.mi
     expect(PlayerConfigBuilder::hasSplitAddons($pin))->toBeFalse()
         ->and(splitAddonBuilder()->embedAddonUrls())->toBe([]);
 })->with([
-    'the default pin' => ['1.27.1'],
+    'the previous default pin' => ['1.27.1'],
     'a high patch below the minor' => ['1.27.99'],
     'a lower major' => ['0.99.0'],
     'a minor that only sorts higher as text' => ['1.3.0'],
@@ -605,8 +605,9 @@ it('skips the share addon when controls are off, and keeps the rest', function (
 
 it('keeps chapters and clips exactly as they were on a pin below 1.28.0', function (): void {
     config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.player_version', '1.27.1');
 
-    expect(PlayerConfigBuilder::DEFAULT_PLAYER_VERSION)->toBe('1.27.1')
+    expect(PlayerConfigBuilder::DEFAULT_PLAYER_VERSION)->toBe('1.28.1')
         ->and(PlayerConfigBuilder::SPLIT_ADDONS_SINCE)->toBe('1.28.0')
         ->and(splitAddonBuilder()->withClips()->withChapters([])->embedAddonUrls())->toBe([
             'https://cdn.example.test/scarlett-player/v1.27.1/embed.addon.chapters.js',
@@ -680,4 +681,84 @@ it('rejects malformed privacy values instead of silently disabling privacy', fun
     config()->set('scarlett-player.player.player_version', '1.20.0');
     config()->set('scarlett-player.player.analytics_respect_do_not_track', 'sometimes');
     expect(fn () => ScarlettPlayer::for('video-1')->withAnalytics()->toArray())->toThrow(InvalidPlayerConfigException::class);
+});
+
+it('accepts analytics privacy on the Video and Audio builds from 1.28.0, in toArray()', function (string $bundle): void {
+    config()->set('scarlett-player.player.player_version', '1.28.0');
+    config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+
+    $analytics = ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toArray()['analytics'];
+
+    expect($analytics['anonymous'])->toBeTrue()
+        ->and($analytics['respectDoNotTrack'])->toBeTrue();
+})->with([
+    'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
+    'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
+]);
+
+it('accepts either privacy flag alone on the Video and Audio builds from 1.28.0', function (string $bundle, bool $anonymous, bool $respectDoNotTrack): void {
+    config()->set('scarlett-player.player.player_version', '1.28.0');
+    config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+
+    $analytics = ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy($anonymous, $respectDoNotTrack)->toArray()['analytics'];
+
+    expect($analytics['anonymous'])->toBe($anonymous)
+        ->and($analytics['respectDoNotTrack'])->toBe($respectDoNotTrack);
+})->with([
+    'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
+    'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
+])->with([
+    'anonymous alone' => [true, false],
+    'respect do not track alone' => [false, true],
+]);
+
+it('refuses analytics privacy on the Video and Audio builds for a pin without verifiable addon files', function (string $bundle, string $pin): void {
+    config()->set('scarlett-player.player.player_version', $pin);
+    config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+
+    ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toArray();
+})->with([
+    'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
+    'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
+])->with([
+    'the previous default pin' => ['1.27.1'],
+    'a pre-release' => ['1.28.0-beta.1'],
+    'a leading zero on the major' => ['01.28.0'],
+])->throws(InvalidPlayerConfigException::class, 'analytics addon');
+
+it('refuses either privacy flag alone on the Video and Audio builds for a pin without verifiable addon files', function (string $bundle, string $pin, bool $anonymous, bool $respectDoNotTrack): void {
+    config()->set('scarlett-player.player.player_version', $pin);
+    config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+
+    ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy($anonymous, $respectDoNotTrack)->toArray();
+})->with([
+    'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
+    'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
+])->with([
+    'the previous default pin' => ['1.27.1'],
+    'a pre-release' => ['1.28.0-beta.1'],
+])->with([
+    'anonymous alone' => [true, false],
+    'respect do not track alone' => [false, true],
+])->throws(InvalidPlayerConfigException::class, 'analytics addon');
+
+it('emits false privacy flags without tripping the guard on a pin without addon files', function (): void {
+    config()->set('scarlett-player.player.player_version', '1.27.1');
+    config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
+    config()->set('scarlett-player.player.embed_bundle', '{cdn_url}/v{player_version}/embed.video.js');
+
+    $analytics = ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(false, false)->toArray()['analytics'];
+
+    expect($analytics['anonymous'])->toBeFalse()
+        ->and($analytics['respectDoNotTrack'])->toBeFalse();
+});
+
+it('does not enable analytics when only the privacy flags are set', function (): void {
+    config()->set('scarlett-player.player.analytics_anonymous', true);
+
+    expect(ScarlettPlayer::for('video-1')->toArray()['analytics'])->toBeNull();
 });

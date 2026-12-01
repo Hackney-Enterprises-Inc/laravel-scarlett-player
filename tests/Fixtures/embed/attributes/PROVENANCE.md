@@ -6,7 +6,7 @@ documents; the tests check every emitted name against this copy.
 
 | File | Player | Source | State |
 |---|---|---|---|
-| `1.27.1/README.md` | 1.27.1 | `package/README.md` from `npm pack @scarlett-player/embed@1.27.1` (tarball sha256 `233895e6e77fb6d0557dc16204f44f8492e4b384ba3020d07d7c8fdaa8ee6d82`), 2026-11-09 | verbatim, sha256 `89db9921694610c862c5a096c02fcc957092ead89462d430e2fa33071920d121` |
+| `1.28.1/README.md` | 1.28.1 | `package/README.md` from `npm pack @scarlett-player/embed@1.28.1` (tarball sha256 `7c3ea81032504a3250f60034b99b8ac378a3efcca3bfb914098155782c9cc7b8`), 2026-12-01 | verbatim, sha256 `fadaf25208069c93cc115b30e73b9ef6532bb2c81b3cce76a67b6d50e6844c66` |
 
 Re-take it from the published package when the player pin moves.
 
@@ -35,3 +35,9 @@ Repin to 1.27.0 (2026-11-02): the published 1.27.0 README is byte-identical to t
 
 Repin to 1.27.1 (2026-11-09): the published 1.27.1 README is byte-identical to the 1.27.0 copy
 (same sha256), so the directory was renamed and the file kept.
+
+Repin to 1.28.1 (2026-12-01): the published 1.28.1 README keeps every `data-*` name of the 1.27.1
+copy and adds the `data-captions-*` style attributes (which the package does not emit); the
+analytics attributes heading now says they apply to the Full build or any build with the
+analytics addon; it also adds playlist controls and addon migration table headings. The 1.27.1
+copy (sha256 `89db9921...d121`) was removed.

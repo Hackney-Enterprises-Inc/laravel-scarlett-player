@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Hei\ScarlettPlayer\Exceptions\ScarlettPlayerException;
+use Hei\ScarlettPlayer\Exceptions\InvalidPlayerConfigException;
 use Hei\ScarlettPlayer\Exceptions\UnsupportedInEmbedMode;
 use Hei\ScarlettPlayer\Facades\ScarlettPlayer;
 use Hei\ScarlettPlayer\Tests\Fixtures\Provider\ArrayResolver;
 use Illuminate\View\ViewException;
 
 /** The published embed README, the only source of data-* attribute names (see its PROVENANCE.md). */
-const EMBED_README = __DIR__.'/../../Fixtures/embed/attributes/1.27.1/README.md';
+const EMBED_README = __DIR__.'/../../Fixtures/embed/attributes/1.28.1/README.md';
 
 beforeEach(function (): void {
     ScarlettPlayer::fake()->withMedia(ArrayResolver::source('video-1'));
@@ -260,6 +260,28 @@ it('loads the 1.28.0 addons as classic scripts beside a UMD bundle', function ()
         ->and($html)->not->toContain('type="module"');
 });
 
+it('loads the analytics addon after the bundle on the default pin, for the Video and Audio builds, with both privacy flags', function (string $bundle, string $file, bool $audio): void {
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+
+    $html = (string) $this->blade('<x-scarlett-player media="video-1" mode="embed" analytics anonymous respect-do-not-track'.($audio ? ' data-type="audio"' : '').' />');
+    $base = 'https://cdn.example.test/scarlett-player/v'.config('scarlett-player.player.player_version');
+
+    preg_match_all('#<script src="([^"]+)"#', $html, $scripts);
+
+    expect($scripts[1])->toBe(["{$base}/{$file}", "{$base}/embed.addon.analytics.js"])
+        ->and($html)->toContain('data-analytics-anonymous="true"')
+        ->and($html)->toContain('data-analytics-respect-dnt="true"');
+
+    if ($audio) {
+        expect($html)->toContain('data-type="audio"');
+    } else {
+        expect($html)->not->toContain('data-type=');
+    }
+})->with([
+    'Video build' => ['{cdn_url}/v{player_version}/embed.video.js', 'embed.video.js', false],
+    'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js', 'embed.audio.js', true],
+]);
+
 it('loads no analytics, share or media-session addon on a pin below 1.28.0 or one that is not a version', function (string $pin): void {
     config()->set('scarlett-player.player.player_version', $pin);
 
@@ -286,15 +308,26 @@ it('forwards privacy flags through module and embed Blade components with explic
     expect($html)->not->toContain('data-analytics-batch');
 })->with(['module', 'embed']);
 
-it('refuses requested privacy options on older embed versions and non-Full builds', function (string $version, string $bundle): void {
+it('refuses requested privacy options on embed versions before 1.20.0, where the version gate fires', function (string $version, string $bundle): void {
     config()->set('scarlett-player.player.player_version', $version);
     config()->set('scarlett-player.player.embed_bundle', $bundle);
     expect(fn () => ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toDataAttributes())
-        ->toThrow(ScarlettPlayerException::class);
+        ->toThrow(UnsupportedInEmbedMode::class);
 })->with([
     ['1.19.1', '{cdn_url}/v{player_version}/embed.js'],
+]);
+
+it('refuses requested privacy options on the Video and Audio builds without the analytics addon, where the addon guard fires', function (string $version, string $bundle): void {
+    config()->set('scarlett-player.player.player_version', $version);
+    config()->set('scarlett-player.player.embed_bundle', $bundle);
+    expect(fn () => ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toDataAttributes())
+        ->toThrow(InvalidPlayerConfigException::class, 'analytics addon');
+})->with([
     ['1.20.0', '{cdn_url}/v{player_version}/embed.audio.js'],
     ['1.20.0', '{cdn_url}/v{player_version}/embed.video.umd.cjs'],
+    ['1.27.1', '{cdn_url}/v{player_version}/embed.video.js'],
+    ['1.27.1', '{cdn_url}/v{player_version}/embed.audio.js'],
+    ['1.28.0-beta.1', '{cdn_url}/v{player_version}/embed.video.js'],
 ]);
 
 it('does not enable analytics merely because privacy options were supplied', function (): void {

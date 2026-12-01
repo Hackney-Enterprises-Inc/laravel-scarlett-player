@@ -51,12 +51,13 @@ jobs:
       - uses: actions/checkout@v5
 
       # House style: no em dashes. An em dash is a style violation and this
-      # gate is what keeps it out of a public repo. The one exclusion is the pinned
-      # player bundle (tests/Fixtures/player/<version>/embed.umd.cjs): third-party
-      # output kept byte for byte as npm published it, sha256 in its PROVENANCE.md.
+      # gate is what keeps it out of a public repo. The exclusions are the two pinned
+      # player bundles (tests/Fixtures/player/<version>/embed.umd.cjs and
+      # embed.audio.umd.cjs): third-party output kept byte for byte as npm published
+      # it, sha256 in their PROVENANCE.md.
       - name: no em dashes
         run: |
-          if LC_ALL=C grep -rn $'\xe2\x80\x94' --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude=embed.umd.cjs .; then
+          if LC_ALL=C grep -rn $'\xe2\x80\x94' --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude=embed.umd.cjs --exclude=embed.audio.umd.cjs .; then
             echo "::error::em dash found (see the lines above)"
             exit 1
           fi

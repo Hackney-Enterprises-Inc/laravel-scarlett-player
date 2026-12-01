@@ -2,18 +2,21 @@
 
 declare(strict_types=1);
 
+use Hei\ScarlettPlayer\Data\MediaSource;
 use Hei\ScarlettPlayer\Tests\TestCase;
 use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\URL;
 use Pest\Browser\Drivers\LaravelHttpServer;
 use Pest\Browser\ServerManager;
 use Symfony\Component\Process\Process;
 
 /*
  * The two-origin beacon test: the real analytics plugin from the
- * pinned @scarlett-player/embed 1.27.1 bundle, in Chromium, beaconing cross-origin to
+ * pinned @scarlett-player/embed 1.28.1 bundle, in Chromium, beaconing cross-origin to
  * this package's ingest over HTTPS, with beacons.key set and apiKey configured in
  * every case.
  *
@@ -31,7 +34,21 @@ use Symfony\Component\Process\Process;
  * Assertions: (1) in-session beacons arrive with X-API-Key; (2) with the credentialed
  * recipe the unload viewEnd arrives with the key from ?api_key= and is stored;
  * (3) with supports_credentials false the unload viewEnd never arrives while (1)
- * still holds.
+ * still holds; (4) the analytics addon, loaded after the bundle the way the package's
+ * own views order them, is the copy that serves the beacons: it registered through
+ * ScarlettPlayer.use('analytics') and the 1.28.1 deprecation notice for the bundled
+ * copy never appears; (5) without the addon the Full bundle's own analytics still
+ * beacons and the notice does appear; (6) the real Blade component starts the Audio
+ * build with data-type="audio" and beacons through the addon.
+ *
+ * The 1.28.1 Full build still bundles the analytics plugin but deprecates it: a
+ * player that uses the bundled copy warns once per page (create-embed.ts
+ * noticeDeprecatedBundled, "is bundled in this build until 2.0.0", a string in the
+ * published bundle bytes). Loading the addon replaces the bundled creator silently
+ * (create-embed.ts use(): a deprecated-bundled name is replaced and recorded, so the
+ * notice stays quiet). The page records every use() call and every console.warn on
+ * window.__scarlett in an inline script between the bundle and the addon, so the
+ * test reads both after the player has been created.
  *
  * The unload is fired as the plugin's own `pagehide` handler on the LIVE page, then
  * the page navigates away. Navigating first was flaky, for a reason outside this
@@ -47,6 +64,7 @@ use Symfony\Component\Process\Process;
  */
 
 const CORS_VIDEO = 'video-browser';
+const CORS_AUDIO = 'audio-browser';
 
 /**
  * The plan's config/cors.php block for an ingest on the default prefix.
@@ -115,14 +133,17 @@ function corsStartProxy(string $listen, int $targetPort): Process
 }
 
 /**
- * The page: the pinned bundle, an mp4 the native provider can load, and the
- * analytics attributes from packages/embed/README.md.
+ * The page: the pinned bundle, the analytics addon after it (when $addon), an mp4 the
+ * native provider can load, and the analytics attributes from packages/embed/README.md.
+ * The inline script between the two bundles records use() calls and console warnings,
+ * so the test can tell the addon's creator from the bundled copy.
  */
-function corsPage(string $proxy): string
+function corsPage(string $proxy, bool $addon = true): string
 {
     $beaconUrl = 'https://'.$proxy.'/api/scarlett/beacons';
     $key = TestCase::BEACON_KEY;
     $video = CORS_VIDEO;
+    $addonScript = $addon ? '<script src="/scarlett-browser/embed.addon.analytics.umd.cjs"></script>' : '';
 
     return <<<HTML
         <!doctype html>
@@ -131,6 +152,20 @@ function corsPage(string $proxy): string
             <meta charset="utf-8">
             <title>Scarlett beacon origin test</title>
             <script src="/scarlett-browser/embed.umd.cjs"></script>
+            <script>
+                window.__scarlett = { useCalls: [], warns: [] };
+                var __use = window.ScarlettPlayer.use.bind(window.ScarlettPlayer);
+                window.ScarlettPlayer.use = function (name, creator) {
+                    window.__scarlett.useCalls.push(name);
+                    return __use(name, creator);
+                };
+                var __warn = console.warn;
+                console.warn = function () {
+                    window.__scarlett.warns.push([].slice.call(arguments).join(' '));
+                    return __warn.apply(console, arguments);
+                };
+            </script>
+            {$addonScript}
         </head>
         <body>
             <div id="player" data-scarlett-player
@@ -141,6 +176,49 @@ function corsPage(string $proxy): string
         </body>
         </html>
         HTML;
+}
+
+/**
+ * The page's record of addon use() calls and console warnings. The browser plugin
+ * returns the evaluated object; the JSON round trip normalises array versus object.
+ *
+ * @return array{useCalls: list<string>, warns: list<string>}
+ */
+function corsSignals(object $page): array
+{
+    $decoded = json_decode((string) json_encode($page->script('() => window.__scarlett'), JSON_THROW_ON_ERROR), true);
+
+    if (! is_array($decoded)) {
+        throw new RuntimeException('The page signal script returned no object: the browser plugin may not return script results.');
+    }
+
+    return $decoded;
+}
+
+/**
+ * The Audio page as the browser rendered it: every script[src] in document order,
+ * plus the player div's analytics attributes. Reading the DOM, not the captured
+ * response, means the assertion sees exactly what the player loaded, so it cannot
+ * race the RequestHandled listener or depend on attribute order in the source.
+ *
+ * @return array{scripts: list<string>, beaconUrl: ?string, dataType: ?string}
+ */
+function corsAudioPage(object $page): array
+{
+    $decoded = json_decode((string) json_encode($page->script('() => {
+        const player = document.querySelector("[data-scarlett-player]");
+        return {
+            scripts: Array.from(document.querySelectorAll("script[src]")).map((s) => s.src),
+            beaconUrl: player ? player.getAttribute("data-analytics-beacon-url") : null,
+            dataType: player ? player.getAttribute("data-type") : null,
+        };
+    }'), JSON_THROW_ON_ERROR), true);
+
+    if (! is_array($decoded)) {
+        throw new RuntimeException('The audio page script returned no object: the browser plugin may not return script results.');
+    }
+
+    return $decoded;
 }
 
 /**
@@ -187,12 +265,34 @@ beforeEach(function (): void {
     $this->proxyAddress = '127.0.0.1:'.corsFreePort();
 
     Route::get('/scarlett-browser/page', fn () => response(corsPage($this->proxyAddress), 200, ['Content-Type' => 'text/html; charset=utf-8']));
+    Route::get('/scarlett-browser/page-no-addon', fn () => response(corsPage($this->proxyAddress, addon: false), 200, ['Content-Type' => 'text/html; charset=utf-8']));
     Route::get('/scarlett-browser/away', fn () => response('<!doctype html><title>away</title>', 200, ['Content-Type' => 'text/html']));
-    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.27.1/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.addon.analytics.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.addon.analytics.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.audio.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.audio.umd.cjs', ['Content-Type' => 'application/javascript']));
     // VP9/WebM, not H.264: headless Chromium has no proprietary codecs, and from 1.17.0
     // the player refuses an mp4 it cannot play with a fatal error, whose viewEnd
     // (exitType error, sent by fetch) ends the view before the unload path runs.
     Route::get('/scarlett-browser/blank.webm', fn () => response()->file($fixtures.'/blank.webm', ['Content-Type' => 'video/webm']));
+
+    // The Audio startup case: the real Blade component in embed mode, the served Audio
+    // bundle, analytics on, data-type="audio" passed through to the player div. The
+    // beacon route URL is forced onto the proxy so the player sees an https beaconUrl.
+    $audioProxyOrigin = 'https://'.$this->proxyAddress;
+    Route::get('/scarlett-browser/audio', function () use ($audioProxyOrigin): string {
+        URL::forceRootUrl($audioProxyOrigin);
+        URL::forceScheme('https');
+
+        $media = new MediaSource(
+            id: CORS_AUDIO,
+            playbackUrl: $this->pageOrigin.'/scarlett-browser/blank.webm',
+            isLive: false,
+            isProtected: false,
+            duration: 1.0,
+        );
+
+        return Blade::render('<x-scarlett-player :media="$media" analytics data-type="audio" />', ['media' => $media]);
+    });
 
     // Every beacon request as the ingest saw it: method, key transport, event, status.
     $this->seen = new ArrayObject;
@@ -221,6 +321,8 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    URL::forceRootUrl(null);
+
     // Unset when the group skipped before beforeEach ran (tests/Pest.php).
     if (isset($this->proxy)) {
         $this->proxy->stop(5, SIGTERM);
@@ -257,6 +359,14 @@ it('receives the unload viewEnd with the key from ?api_key= under the credential
         ->and($viewStart['query'])->toBeNull()
         ->and($viewStart['status'])->toBe(204);
 
+    // (4) The addon, not the bundled copy, serves the beacons: it registered through
+    // use('analytics') before the player was created, and the 1.28.1 deprecation
+    // notice for the bundled copy never appeared.
+    $signals = corsSignals($page);
+
+    expect($signals['useCalls'])->toContain('analytics')
+        ->and(array_filter($signals['warns'], fn (string $warn): bool => str_contains($warn, 'is bundled in this build until 2.0.0')))->toBe([]);
+
     // (2) The plugin's unload path: sendBeacon, no header, key on the URL.
     corsFireUnload($page);
 
@@ -273,7 +383,7 @@ it('receives the unload viewEnd with the key from ?api_key= under the credential
 
     expect($view->ended_at)->not->toBeNull()
         ->and($view->exit_type)->toBe('abandoned')
-        ->and($view->player_version)->toBe('1.27.1')
+        ->and($view->player_version)->toBe('1.28.1')
         ->and(DB::table('scarlett_beacon_events')->where('event', 'viewEnd')->count())->toBe(1);
 
     // Player 1.22.0: the unload viewEnd carries the full field set (no longer a subset),
@@ -338,4 +448,72 @@ it('never receives the unload viewEnd when supports_credentials is false, while 
     expect(corsSeen($this, 'POST', 'viewEnd'))->toBe([], corsDiagnostics($this))
         ->and(DB::table('scarlett_beacon_events')->where('event', 'viewEnd')->count())->toBe(0)
         ->and(DB::table('scarlett_views')->where('video_id', CORS_VIDEO)->sole()->ended_at)->toBeNull();
+});
+
+it('still beacons from the Full bundle without the addon, and the bundle says its analytics is deprecated', function (): void {
+    config()->set('cors', corsBrowserRecipe($this->pageOrigin, credentials: true));
+
+    $page = visit('/scarlett-browser/page-no-addon', ['ignoreHTTPSErrors' => true]);
+
+    // (5) The bundled copy still sends: the fallback is not a silent loss of beacons.
+    expect(corsWaitFor($page, fn (): bool => corsSeen($this, 'POST', 'viewStart') !== [], 15))
+        ->toBeTrue(corsDiagnostics($this))
+        ->and(corsSeen($this, 'POST', 'viewStart')[0]['header'])->toBe(TestCase::BEACON_KEY);
+
+    $signals = corsSignals($page);
+
+    // The 1.28.1 Full build warns once per page that its bundled analytics is on its
+    // way out (create-embed.ts noticeDeprecatedBundled); the string is in the
+    // published bundle bytes. No addon loaded, so nothing registered through use().
+    expect(array_filter($signals['warns'], fn (string $warn): bool => str_contains($warn, 'is bundled in this build until 2.0.0')))->not->toBe([])
+        ->and($signals['useCalls'])->toBe([]);
+});
+
+it('starts the Audio build from the real Blade component and beacons through the proxy', function (): void {
+    config()->set('cors', corsBrowserRecipe($this->pageOrigin, credentials: true));
+    config()->set('scarlett-player.player.mode', 'embed');
+    config()->set('scarlett-player.player.embed_bundle', $this->pageOrigin.'/scarlett-browser/embed.audio.umd.cjs');
+
+    $page = visit('/scarlett-browser/audio', ['ignoreHTTPSErrors' => true]);
+
+    // (6) The component printed the Audio bundle and, after it, the analytics addon
+    // from the same directory, with an https beacon URL through the proxy. The Audio
+    // build carries no analytics of its own, so a beacon can only mean the addon
+    // registered. Read from the browser's DOM (corsAudioPage) instead of the captured
+    // response: the listener that filled $this->audioPage could still be empty when
+    // visit() returned, and the served HTML may differ from the source string (nonce,
+    // attribute order, host or scheme). Script srcs are compared by path suffix, not
+    // the whole origin string.
+    $audio = corsAudioPage($page);
+
+    $audioBundle = array_search(true, array_map(
+        fn (string $src): bool => str_ends_with($src, '/scarlett-browser/embed.audio.umd.cjs'),
+        $audio['scripts'],
+    ), true);
+    $addon = array_search(true, array_map(
+        fn (string $src): bool => str_ends_with($src, '/scarlett-browser/embed.addon.analytics.umd.cjs'),
+        $audio['scripts'],
+    ), true);
+
+    expect($audioBundle)->not->toBeFalse('The Audio bundle script is missing from the DOM: '.json_encode($audio['scripts']))
+        ->and($addon)->not->toBeFalse('The analytics addon script is missing from the DOM: '.json_encode($audio['scripts']))
+        ->and($addon > $audioBundle)->toBeTrue('The analytics addon must load after the Audio bundle: '.json_encode($audio['scripts']))
+        ->and($audio['beaconUrl'])->not->toBeNull('The player div has no data-analytics-beacon-url: '.json_encode($audio))
+        ->and(str_starts_with((string) $audio['beaconUrl'], 'https://'))->toBeTrue('The beacon URL must be https: '.json_encode($audio))
+        ->and(str_contains((string) $audio['beaconUrl'], $this->proxyAddress))->toBeTrue('The beacon URL must go through the proxy: '.json_encode($audio))
+        ->and(str_ends_with((string) $audio['beaconUrl'], '/api/scarlett/beacons'))->toBeTrue('The beacon URL must target the ingest path: '.json_encode($audio))
+        ->and($audio['dataType'])->toBe('audio');
+
+    // The player started: its viewStart reached the ingest with the key in the header.
+    expect(corsWaitFor($page, fn (): bool => corsSeen($this, 'POST', 'viewStart') !== [], 15))
+        ->toBeTrue('The audio player never started: '.corsDiagnostics($this));
+
+    $viewStart = corsSeen($this, 'POST', 'viewStart')[0];
+
+    expect($viewStart['header'])->toBe(TestCase::BEACON_KEY)
+        ->and($viewStart['status'])->toBe(204);
+
+    $view = DB::table('scarlett_views')->where('video_id', CORS_AUDIO)->sole();
+
+    expect($view->player_version)->toBe('1.28.1');
 });

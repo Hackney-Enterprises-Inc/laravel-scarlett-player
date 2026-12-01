@@ -973,10 +973,12 @@ backfill has not run yet).
 `player.analytics_anonymous` (`SCARLETT_ANALYTICS_ANONYMOUS`) and
 `player.analytics_respect_do_not_track` (`SCARLETT_ANALYTICS_RESPECT_DO_NOT_TRACK`)
 default to false. Boolean values and environment strings `1`/`on`/`yes` or
-`0`/`off`/`no` are accepted; invalid values fail configuration validation. Enabling
-either flag requires a player pin of at least 1.20.0 in both modes; older pins
-raise an exception. They apply in module mode and the 1.20.0 Full embed build,
-including the package's embed page. They do not turn analytics on by themselves.
+`0`/`off`/`no` are accepted; invalid values fail configuration validation. They apply in
+module mode and the Full embed build from player 1.20.0, including the package's embed page.
+On the Video and Audio embed builds they come through the analytics addon, so they need a
+plain `major.minor.patch` pin of at least 1.28.0. Enabling either flag on an older pin, or on
+a Video or Audio build with a pin below 1.28.0 or a pin that is not a plain version, raises an
+exception. They do not turn analytics on by themselves.
 Override them per player:
 
 ```php
@@ -993,7 +995,7 @@ ScarlettPlayer::for($video)->withAnalytics()->analyticsPrivacy(
 
 Use bound booleans (`:anonymous="false"`) for false overrides. Embed mode emits
 `data-analytics-anonymous` and `data-analytics-respect-dnt`. Requesting privacy on
-an older embed or an Audio/Video-only build fails rather than silently ignoring it.
+a pin that cannot carry it fails rather than silently ignoring it.
 Anonymous mode makes ephemeral per-view browser IDs without browser storage;
 it does not disable server IP recording or a host's server context resolver.
 DNT/GPC suppression happens in the player before transmission.
@@ -1738,11 +1740,11 @@ attribute. What each mode can carry:
 |---|---|---|
 | src, poster, autoplay, muted, loop, start time | yes | yes |
 | brand colour / brand text colour | yes | yes; `data-brand-color`, `data-brand-text-color` |
-| analytics (beaconUrl, videoId, apiKey) | yes; plus `headers()` in the initialiser | yes; `data-analytics-*`, no extra headers |
-| analytics anonymous IDs and DNT/GPC | yes, from player 1.20.0; `anonymous`, `respectDoNotTrack`; `beforeSend` through JavaScript options | yes, from player 1.20.0; `data-analytics-anonymous`, `data-analytics-respect-dnt`; Full build only |
+| analytics (beaconUrl, videoId, apiKey) | yes; plus `headers()` in the initialiser | yes; `data-analytics-*`, no extra headers; the Full build bundles the analytics plugin, and the Video and Audio builds load the `embed.addon.analytics` addon from player 1.28.0 |
+| analytics anonymous IDs and DNT/GPC | yes, from player 1.20.0; `anonymous`, `respectDoNotTrack`; `beforeSend` through JavaScript options | yes, from player 1.20.0; `data-analytics-anonymous`, `data-analytics-respect-dnt`; the Full build, or the Video and Audio builds from 1.28.0 with the `embed.addon.analytics` addon |
 | analytics live flag (isLive from the MediaSource) | yes; the initialiser passes it to the analytics plugin, so viewStart is right before the playlist loads | **no**; the embed has no attribute for it; from player 1.18 viewStart carries null before the playlist loads, which the ingest treats as absent, so the view is marked live by a later beacon: late, never wrong |
 | analytics heartbeat interval (`player.heartbeat_interval`) | yes | **no**; no `data-analytics-heartbeat-interval` attribute; the player default applies |
-| share URL + embed base URL | yes | yes; `data-share-url`, `data-embed-base-url` |
+| share URL + embed base URL | yes | yes; `data-share-url`, `data-embed-base-url`; the Full and Video builds load the `embed.addon.share` addon from player 1.28.0; the Audio build has no share UI |
 | clips (endpoint, CSRF header) | yes | yes, from player 1.17.0; `data-clips-endpoint`, `data-clips-csrf="meta"`, `data-clips-media-id`, `data-clips-min-duration`, `data-clips-max-duration`, with the `embed.addon.clips` addon; Full and Video builds only; the host page needs its `csrf-token` meta tag |
 | chapters | yes | yes, from player 1.17.0; `data-chapters` (JSON or a WebVTT URL), with the `embed.addon.chapters` addon; Full and Video builds only |
 | captions | yes | yes, from player 1.17.0; `data-captions`, no addon; Full and Video builds only |
@@ -1752,8 +1754,26 @@ This table is generated from `Hei\ScarlettPlayer\Player\FeatureMatrix`, the same
 builder enforces (`FeatureMatrix::toMarkdown()`; a test fails if the two differ). A cell
 reading "from player X" is checked against `player.player_version`: below it, asking for that
 feature in embed mode throws `UnsupportedInEmbedMode`, which names the module-mode
-alternative. On the default 1.27.1 (from 1.17.0), embed mode carries clips, chapters and captions; chapters
+alternative. On the default 1.28.1 (from 1.17.0), embed mode carries clips, chapters and captions; chapters
 and clips need the embed's addon files, which the component loads for you.
+
+**Analytics beacons start at the new default pin.** With `player.player_version` at its
+default 1.28.1, Video and typed Audio embeds that already have `analytics` enabled start
+sending analytics beacons with no config edit (those builds ignored analytics on 1.27.1).
+The package embed page (`/v/{uuid}`) sends the same beacons as before whenever beacons are
+configured: on the Full build they move from the bundle's own bundled analytics to the
+addon. Hosts that do not want beacons yet can keep `player_version` at 1.27.1 to keep Video
+and typed Audio embeds beacon-free, or remove the component's `analytics` attribute or the
+builder's `withAnalytics()` call; a 1.27.1 pin refuses the privacy flags on Video and Audio
+builds. To stop the package embed page there is no pin or component switch: it follows
+`EmbedController::beaconsConfigured()`, the three settings `beacons.enabled`,
+`routes.beacons` and `beacons.key`, so stopping the page means turning one of those off. The wider switches still apply: with `beacons.enabled` off
+`BeaconController` answers and discards valid posts from every client; turning off
+`routes.beacons` removes the endpoint; clearing `beacons.key` makes `ScarlettApiKey` refuse
+every beacon POST; and `PlayerConfigBuilder::withAnalytics()` requires the named beacon route
+even when a custom beacon URL is set. DNT/GPC suppression happens only when the browser signals
+it, and anonymous mode changes the browser identifiers (see
+[Player privacy options](#player-privacy-options)).
 
 ### Config builder
 
@@ -1898,7 +1918,7 @@ attribute, such as `class`, goes on the container.
   player has a title, by the same directory, flavour and once-per-page rules.
   `PlayerConfigBuilder::hasSplitAddons()` is the gate (`SPLIT_ADDONS_SINCE`): the pin must be
   plain `major.minor.patch` and is compared as numbers. A pin below 1.28.0, including the
-  default 1.27.1, loads only chapters and clips as before, because those directories have
+  previous default 1.27.1, loads only chapters and clips as before, because those directories have
   no other addon file. So does a pin that is not a version (`latest`, `dev`, a `v` prefix,
   a pre-release suffix): the package cannot tell what that directory holds. The gate reads
   the pin, not the bundle URL, so keep `player.player_version` equal to the version
@@ -1928,12 +1948,16 @@ route is registered and `beacons.key` is set, the page also beacons through the 
 plugin (`data-analytics-*`): an embed iframe beaconing cross-origin is exactly the case the
 CORS recipe under Beacons exists for. It never enables clips: in someone else's iframe there
 is no session and no CSRF meta tag of yours to send. It carries no chapters or captions either,
-since the `MediaSource` has no field for them. Publish the view with `--tag=scarlett-views`.
+since the `MediaSource` has no field for them. The page has no separate beacon switch: it
+beacons exactly when `EmbedController::beaconsConfigured()` holds. Its beacons are the
+same ones it already sent: on the Full build they come from the analytics addon on a pin of
+1.28.0 or later, and from the bundle's own bundled analytics below that (see "Analytics beacons start at the new default pin"
+above). Publish the view with `--tag=scarlett-views`.
 
 What the page loads: the embed bundle, then the addon files `embedAddonUrls()` lists for the
 page's own config, with the same rules as the component (same directory and flavour,
-`type="module"` beside an ES module bundle). On a pin below 1.28.0, which includes the default
-1.27.1, that list is empty and the page loads the bundle alone, as before: analytics, sharing
+`type="module"` beside an ES module bundle). On a pin below 1.28.0, which includes the previous
+default 1.27.1, that list is empty and the page loads the bundle alone, as before: analytics, sharing
 and the media session come from inside the Full bundle. On a pin of 1.28.0 or later it loads
 `embed.addon.analytics` when the page beacons, `embed.addon.share` when a valid `shareUrl`
 was given (never on a partner page, which has no share sheet) and `embed.addon.media-session`
@@ -1941,6 +1965,11 @@ when the media has a title, in that order. A pin that is not a plain `major.mino
 version loads none of them (see "Embed addons from player 1.28.0" above). A view published
 before this release has no addon loop: republish it, or add the loop from the package's
 `embed.blade.php`, before pinning 1.28.0 or later.
+
+**Known limit: an Audio bundle on this page.** `/v/{uuid}`, including the partner, facade and
+oEmbed iframe URLs that render it, supplies no `data-type`, and the embed bundle's player tags
+default to video and throw for an unsupported type, so a media whose `player.embed_bundle` is
+the Audio build fails to start on this page. Fixing that is deferred to a follow-up.
 
 `embed.allowed_domains` takes bare host names (`example.com`, which also allows its
 subdomains). A scheme, port, path or leading `*.` is stripped, and anything that is still not
@@ -2039,9 +2068,11 @@ the server context), and the store writes it once to the indexed
 `scarlett_views.partner_ref`. The partner id therefore comes only from a verified signature,
 never from the browser. A page left open for more than 24 hours starts unattributed views
 (they are still ingested). Whoever holds the global beacon key plus a copied proof URL can
-forge attribution for that one media for up to 24 hours. Attribution needs the Full embed
-build (the default `embed_bundle`): a slim bundle without the analytics plugin drops it, and
-`embed bundle` does not detect that.
+forge attribution for that one media for up to 24 hours. Attribution needs the analytics
+plugin: the Full build's bundled copy (the default `embed_bundle`), or the analytics addon on
+a Full or Video build from a plain 1.28.0 or later pin. A slim bundle without the analytics
+plugin drops it, and `embed bundle` does not detect that. An Audio build partner page does not
+start at all (see the embed page limit above).
 
 `scarlett_partner` is **reserved** for this. A host `ResolvesBeaconContext` that already
 returns that key now throws `InvalidBeaconContextException` (upgrade: rename the key); a host
@@ -2303,6 +2334,8 @@ falls through to the bound resolver.
 | `v0.9.1` | 1.22.x through 1.26.x, pinned at 1.26.0 (`player.player_version`, was 1.25.0) | `tests/Fixtures/wire/1.26.0/` (captured by the player harness at 1.26.0; the 1.25.0 set is retained) | Verified against the published npm 1.26.0 embed, chapters, share, captions and core packages: the embed attribute README, `normaliseChapters()`, `buildEmbedSnippet()`, `Chapter` and `CaptionSource` are byte-identical to 1.25.0, and the browser test runs the npm 1.26.0 embed bundle. 1.26.0 adds `queuedForMs` (a custom dimension, stored in `custom` and the raw log) on events tracked before the analytics plugin initialised, and the player now ignores the page-teardown `Media source not supported` element error, so fewer warnings are reported by iOS views. No migration, no config change except the new default pin |
 | `v0.10.0` | 1.22.x through 1.27.x, pinned at 1.27.0 (`player.player_version`, was 1.26.0) | `tests/Fixtures/wire/1.27.0/` (captured by the player harness at 1.27.0; the 1.26.0 set is retained) | Verified against the published npm 1.27.0 embed, chapters, share, captions and core packages and the CDN `v1.27.0/` files (all 14, byte-identical to npm): the embed attribute README, `normaliseChapters()`, `buildEmbedSnippet()`, `Chapter` and `CaptionSource` are byte-identical to 1.26.0, and the browser test runs the npm 1.27.0 embed bundle. `startState` on `viewEnd` (`scarlett_views.start_state`, set once), the `playBlocked` raw event, and `stalled` on the terminal error of the player's stall ceiling (`scarlett_view_errors.stalled`). Player 1.27.0 scores QoE v3: a view that never showed a first frame is 0 (it asked to play) or null (it never asked, or awaits a tap), so a v3 average can be lower than a v2 one (zero-scored views) and is null when every view is null. Additive start state migration (`scarlett-migrations-startstate`); `beacon start state columns` doctor check; `Player127Test` replays the real capture |
 | `v0.10.1` | 1.22.x through 1.27.x, pinned at 1.27.1 (`player.player_version`, was 1.27.0) | `tests/Fixtures/wire/1.27.1/` (captured by the player harness at 1.27.1; the 1.27.0 set is retained), plus a derived native-reload error in `Player1271Test` (`recapture owed`: the harness runs MSE and cannot take the native reload path) | Verified against the published npm 1.27.1 embed, chapters, share, captions and core packages and the CDN `v1.27.1/` files (all 14 `.js`/`.cjs`, byte-identical to npm): the embed attribute README, `normaliseChapters()`, `buildEmbedSnippet()`, `Chapter` and `CaptionSource` are unchanged from 1.27.0, and the browser test runs the npm 1.27.1 embed bundle. No new wire field, event or column and no migration: a pin and fixtures. A frequency and combination change only: on native HLS the first failed reload of an outage arrives as a non-fatal `error` with `reconnecting: true` and `attempts` (never ends the view); fewer false `stalled` errors on iOS; a native live view can report `isLive: false` after its playlist ends (`is_live` stays true-wins). `player.player_version` now defaults to null and follows the package, so hosts that published the config edit that line once to `env('SCARLETT_PLAYER_VERSION')` (dropping any hard-coded fallback), remove `SCARLETT_PLAYER_VERSION` from `.env` unless they mean to pin, and rebuild the config cache; later upgrades then move the pin by themselves |
+| `v0.11.0` | 1.22.x through 1.27.x, pinned at 1.27.1 (`player.player_version`) | `tests/Fixtures/wire/1.27.1/` retained | Partner embeds: a named partner frames a media on its own domain, with server-side revocation and per-partner attribution (a signed beacon proof sets `scarlett_views.partner_ref`); no player change, the pin stays 1.27.1. Two migrations (`scarlett-migrations-partners`, `scarlett-migrations-partner-ref`); the full `scarlett-migrations` folder holds 12 files (was 10) |
+| `v0.12.0` | 1.22.x through 1.28.x, pinned at 1.28.1 (`player.player_version`, was 1.27.1) | `tests/Fixtures/wire/1.28.1/` (captured from the `v1.28.1` player source by the capture harness on 2026-12-01, 35 files; the 1.27.1 set is retained) | Verified against the published npm 1.28.1 embed, chapters and share packages: the embed attribute README keeps every `data-*` name of 1.27.1, `normaliseChapters()` and `buildEmbedSnippet()` are textually unchanged from 1.27.1, and the published bundles are in `tests/Fixtures/player/1.28.1/`. Addon activation: on a plain pin of 1.28.0 or later the component and the embed page load `embed.addon.analytics`, `embed.addon.share` and `embed.addon.media-session` as configured, so at the new default the Video and typed Audio builds start sending beacons with no config edit, the package embed page moves its beacons on the Full build from the bundled analytics to the addon (the same beacons), and the privacy flags carry on the Video and Audio builds from 1.28.0. Zero migrations. 1.28.1 changes no key and no event on the wire (three metrics vary only in integer versus decimal representation, and the destroy manifest drops one `seeking` entry); the capture runs headless Chromium on MSE with a native MP4 scenario only, so native iOS HLS deferred load, pause release, stall nudge and failed reload still need device captures |
 
 Player 1.19.3's `rebufferGraceMs: 0` restores immediate rebuffer counting. Its
 `rebufferStart.timestamp` is the send time, not backdated to the first `waiting`;
@@ -2322,13 +2355,15 @@ The 1.19.1 wire fixture set is fully captured and kept as the replay for 1.19.x 
 The 1.19.3 and `1.22.0-derived` beacon fixtures are derived from the analytics source
 and explicitly marked `derived (recapture owed)`; they do not claim a captured transport
 (the 1.22.0 set was re-verified against the published source). The share-built embed
-iframe fixture is also derived: it is generated by the share plugin's own snippet
-builder, taken byte for byte from the published 1.27.1 dist (its `buildEmbedSnippet()` is
-identical to 1.22.0), because the capture harness has no share scenario.
+iframe fixture is also derived: the 1.27.1 JSON was edited by hand to the 1.28.1 version
+fields (`_about` and `playerVersion`), and the share plugin's snippet template was checked
+to match the published 1.28.1 share plugin (`buildEmbedSnippet()` in its `dist/index.js`,
+textually identical to the 1.27.1 function), because the capture harness has no share
+scenario.
 
 The embed bundle location follows `player.embed_bundle`, a template defaulting to
 `{cdn_url}/v{player_version}/embed.js`: the player CDN serves one directory per release
-(for example, `v1.27.1/`) and no `/latest/` alias yet, so the embed bundle is always the pinned version.
+(for example, `v1.28.1/`) and no `/latest/` alias yet, so the embed bundle is always the pinned version.
 
 ## Development
 

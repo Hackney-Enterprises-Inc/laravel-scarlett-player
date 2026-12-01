@@ -2,7 +2,7 @@
 
 | File | Player | Source | State |
 |---|---|---|---|
-| `1.27.1/iframes.json` | 1.27.1 | `buildEmbedSnippet()` verified against `@scarlett-player/share@1.27.1` `dist/index.js` (npm, sha256 `3223ada35cdb0b43e2fe9ec5672f8e1e0fb4e255ce32a9c16e02211f9c0b3df3`; tarball sha256 `198aaf7bd274249aca59ee06512832462feb648addd9300f50001161591a19ca`), 2026-11-09 | derived from the published 1.27.1 dist, byte for byte; not a browser capture (the capture harness has no share scenario) |
+| `1.28.1/iframes.json` | 1.28.1 | `buildEmbedSnippet()` verified against `@scarlett-player/share@1.28.1` `dist/index.js` (npm, sha256 `10d49b7bd5f51b3e85ab310e452571b3bc21e92981748d93f2c4d2109dfd7b44`; tarball sha256 `89d8cf0506cb015903b60b6ccc04991d8f6c14d8ccfbba2c5bc7899cd3bff870`), 2026-12-01 | the 1.27.1 file with only the version in `_about` and `playerVersion` changed; not a browser capture (the capture harness has no share scenario) |
 
 The shipped function is the transport here: it is the code that appends `startTime`
 (floored, VOD only) and `shareUrl` with `URL.searchParams` to the embed base URL. What a
@@ -51,3 +51,7 @@ copy was removed.
 Rebuilt for 1.27.1 (2026-11-09): `buildEmbedSnippet()` is byte-identical to the 1.27.0 function
 (compared as text; the share `dist/index.js` differs from 1.27.0 only in its `PKG_VERSION` line). The two cases are identical to the 1.27.0 ones; only `_about` and `playerVersion`
 in the file changed (edited by hand, the generated iframes being identical), and the 1.27.0 copy was removed.
+
+Rebuilt for 1.28.1 (2026-12-01): `buildEmbedSnippet()` is textually identical to the 1.27.1
+function (`dist/index.js` sha256 `10d49b7b...7b44`), so the 1.27.1 JSON was edited by hand (only
+`_about` and `playerVersion`) instead of rerunning the build script, and the 1.27.1 copy was removed.

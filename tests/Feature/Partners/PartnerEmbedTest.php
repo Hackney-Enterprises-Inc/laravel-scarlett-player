@@ -320,15 +320,28 @@ it('loads the analytics addon after the bundle on a 1.28.0 pin, and never a shar
         ->and(partnerPageBeaconUrl($this->get(partnerPath($partner))))->toContain('scp_ref=acme');
 });
 
-it('loads no addon on a partner page on the default pin, or on 1.28.0 with the beacons off', function (): void {
+it('loads the analytics addon on a partner page on the default pin, and no addon with the beacons off', function (): void {
     $partner = partnerRow();
+    $base = 'https://cdn.example.test/scarlett-player/v'.config('scarlett-player.player.player_version');
 
-    expect((string) $this->get(partnerPath($partner))->assertOk()->getContent())->not->toContain('embed.addon.');
+    preg_match_all('#<script src="([^"]+)"#', (string) $this->get(partnerPath($partner))->assertOk()->getContent(), $scripts);
+
+    expect($scripts[1])->toBe(["{$base}/embed.js", "{$base}/embed.addon.analytics.js"]);
 
     config()->set('scarlett-player.player.player_version', '1.28.0');
     config()->set('scarlett-player.beacons.enabled', false);
 
     expect((string) $this->get(partnerPath($partner))->assertOk()->getContent())->not->toContain('embed.addon.');
+});
+
+it('uses the configured privacy flags on the signed partner route', function (): void {
+    config()->set('scarlett-player.player.analytics_anonymous', true);
+    config()->set('scarlett-player.player.analytics_respect_do_not_track', true);
+    $partner = partnerRow();
+
+    $this->get(partnerPath($partner))->assertOk()
+        ->assertSee('data-analytics-anonymous="true"', false)
+        ->assertSee('data-analytics-respect-dnt="true"', false);
 });
 
 it('ignores scp_* listed in embed.unsigned_params', function (): void {
