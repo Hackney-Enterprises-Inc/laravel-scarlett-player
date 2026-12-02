@@ -2,7 +2,7 @@
 
 | File | Player | Source | State |
 |---|---|---|---|
-| `1.27.1/normalise.mjs` | 1.27.1 | `normaliseChapters()` verified against `@scarlett-player/chapters@1.27.1` `dist/index.js` (npm, sha256 `688874ece403e8f30cb780f46ad2c62eab6b60494f276515b7e3594095f47cf5`; tarball sha256 `535979dd885eab7a485bcc639d7ea53fb15618f183165ed4d84fce2ae2a02fdb`), 2026-11-09 | shipped code, verbatim; only the export and the CLI wrapper are added |
+| `1.28.1/normalise.mjs` | 1.28.1 | `normaliseChapters()` verified against `@scarlett-player/chapters@1.28.1` `dist/index.js` (npm, sha256 `9bfa451c61e1bad2be805852d67df90fc5655b785b1084376bd1e07693657bcd`; tarball sha256 `103122be388ba909e6d9f057853b2a9123215127641e82bf59120a13103612b1`), 2026-12-01 | shipped code, verbatim; only the export and the CLI wrapper are added |
 
 It is the player's own rule for chapter ends: an explicit `endTime` greater than `time` is
 honoured (clamped to the next chapter's start), otherwise the chapter runs to the next
@@ -57,3 +57,9 @@ Re-lifted for 1.27.1 (2026-11-09): `normaliseChapters()` is byte-identical to th
 line); only the version in the file's header comment changed, and the directory was renamed.
 `state.d.ts` of `@scarlett-player/core` and `dist/index.d.ts` of `@scarlett-player/captions` are
 byte-identical to 1.27.0.
+
+Re-lifted for 1.28.1 (2026-12-01): `normaliseChapters()` is textually identical to the 1.27.1
+function; only the version in the file's header comment changed, and the 1.27.1 copy was removed.
+`dist/types/state.d.ts` of `@scarlett-player/core` is byte-identical to 1.27.0 (sha256
+`8d8b2f0d...f7d97`), and `dist/index.d.ts` of `@scarlett-player/captions` (sha256
+`ba31d24f...671b4`) only adds caption styling: `CaptionSource` is unchanged.

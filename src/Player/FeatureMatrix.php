@@ -51,14 +51,14 @@ final class FeatureMatrix
             'module' => true,
             'embed' => true,
             'module_note' => 'plus `headers()` in the initialiser',
-            'embed_note' => '`data-analytics-*`, no extra headers',
+            'embed_note' => '`data-analytics-*`, no extra headers; the Full build bundles the analytics plugin, and the Video and Audio builds load the `embed.addon.analytics` addon from player 1.28.0',
         ],
         'analytics_privacy' => [
             'label' => 'analytics anonymous IDs and DNT/GPC',
             'module' => '1.20.0',
             'embed' => '1.20.0',
             'module_note' => '`anonymous`, `respectDoNotTrack`; `beforeSend` through JavaScript options',
-            'embed_note' => '`data-analytics-anonymous`, `data-analytics-respect-dnt`; Full build only',
+            'embed_note' => '`data-analytics-anonymous`, `data-analytics-respect-dnt`; the Full build, or the Video and Audio builds from 1.28.0 with the `embed.addon.analytics` addon',
         ],
         'analytics_live' => [
             'label' => 'analytics live flag (isLive from the MediaSource)',
@@ -79,7 +79,7 @@ final class FeatureMatrix
             'module' => true,
             'embed' => true,
             'module_note' => '',
-            'embed_note' => '`data-share-url`, `data-embed-base-url`',
+            'embed_note' => '`data-share-url`, `data-embed-base-url`; the Full and Video builds load the `embed.addon.share` addon from player 1.28.0; the Audio build has no share UI',
         ],
         'clips' => [
             'label' => 'clips (endpoint, CSRF header)',

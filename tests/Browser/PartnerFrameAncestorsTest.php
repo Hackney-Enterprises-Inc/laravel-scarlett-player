@@ -32,6 +32,12 @@ use Symfony\Component\Process\Process;
  * served (the browser enforces the header after receiving it) and no viewStart ever
  * arriving. Headless Chromium has no H.264, so the media is the VP9 blank.webm.
  *
+ * At the 1.28.1 pin the partner page also loads the analytics addon after the bundle:
+ * the page is rendered by the package, and embedAddonUrls() derives the addon from the
+ * bundle URL (the sibling embed.addon.analytics.umd.cjs beside the .umd.cjs bundle),
+ * so the test serves that file at the derived path. The renders cases assert the order
+ * in the served page and the 1.28.1 playerVersion on the viewStart.
+ *
  * Cases the harness cannot express are asserted at header level in
  * tests/Feature/Partners/PartnerEmbedTest.php and are a manual pre-tag check: public
  * wildcard hosts, apex versus `*.` subdomain, and Safari.
@@ -132,7 +138,11 @@ beforeEach(function (): void {
     });
     Route::get('/scarlett-browser/middle', fn () => response('<!doctype html><title>middle</title><iframe src="'.e($this->frame).'" width="640" height="360"></iframe>', 200, ['Content-Type' => 'text/html']));
     Route::get('/scarlett-browser/away', fn () => response('<!doctype html><title>away</title>', 200, ['Content-Type' => 'text/html']));
-    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.27.1/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
+    // The partner page is rendered by the package: at the 1.28.1 pin with analytics on,
+    // embedAddonUrls() derives the addon from the bundle URL, the sibling
+    // embed.addon.analytics.umd.cjs in the same directory, so it must be served here.
+    Route::get('/scarlett-browser/embed.addon.analytics.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.addon.analytics.umd.cjs', ['Content-Type' => 'application/javascript']));
     Route::get('/scarlett-browser/blank.webm', fn () => response()->file($fixtures.'/blank.webm', ['Content-Type' => 'video/webm']));
 
     // What the app served for the partner pages: the iframe document was received even
@@ -140,13 +150,16 @@ beforeEach(function (): void {
     $this->served = new ArrayObject;
     Event::listen(RequestHandled::class, function (RequestHandled $handled): void {
         if (str_starts_with($handled->request->path(), 'v/')) {
-            preg_match('/data-analytics-beacon-url="([^"]*)"/', (string) $handled->response->getContent(), $beacon);
+            $content = (string) $handled->response->getContent();
+            preg_match('/data-analytics-beacon-url="([^"]*)"/', $content, $beacon);
+            preg_match_all('/<script src="([^"]*)"/', $content, $scripts);
 
             $this->served->append([
                 $handled->request->path(),
                 $handled->response->getStatusCode(),
                 $handled->response->headers->get('Content-Security-Policy'),
                 html_entity_decode($beacon[1] ?? ''),
+                array_map('html_entity_decode', $scripts[1]),
             ]);
         }
     });
@@ -209,6 +222,19 @@ function partnerFrameAttributed(object $test, string $media, string $ref): bool
 }
 
 /**
+ * The player version the viewStart beacon for this media carried: the bundle the
+ * partner page loaded, as the analytics plugin reported it.
+ */
+function partnerFramePlayerVersion(object $test, string $media): ?string
+{
+    $beacon = collect($test->fake->recordedBeacons())->first(
+        fn (array $beacon): bool => ($beacon['event'] ?? null) === 'viewStart' && ($beacon['videoId'] ?? null) === $media,
+    );
+
+    return $beacon['playerVersion'] ?? null;
+}
+
+/**
  * The player booted in the frame: its viewStart reached the ingest, through the proxy,
  * carrying the verified partner of the proof the page printed (the partner ref is the
  * media name, see partnerFrameSetup()).
@@ -222,6 +248,19 @@ function partnerFrameAssertRenders(object $test, object $page, string $media): v
         ->toBeTrue('The viewStart arrived without the verified partner: '.json_encode($test->fake->recordedBeacons()));
 
     expect($test->proxy->getErrorOutput())->toContain('POST /api/scarlett/beacons');
+
+    // What these assertions prove: the package's own page ordered the analytics addon
+    // after the bundle, from the same directory the bundle URL names, and an attributed
+    // 1.28.1 beacon arrived. Use of the addon itself is proven in BeaconCorsTest.
+    $scripts = collect($test->served->getArrayCopy())->firstWhere(0, 'v/'.$media)[4];
+    $bundle = array_search($test->proxyOrigin.'/scarlett-browser/embed.umd.cjs', $scripts, true);
+    $addon = array_search($test->proxyOrigin.'/scarlett-browser/embed.addon.analytics.umd.cjs', $scripts, true);
+
+    expect($bundle)->not->toBeFalse()
+        ->and($addon)->not->toBeFalse()
+        ->and($addon > $bundle)->toBeTrue('The partner page did not load the analytics addon after the bundle: '.json_encode($scripts));
+
+    expect(partnerFramePlayerVersion($test, $media))->toBe('1.28.1');
 }
 
 /** The document was served with the header and the browser still showed nothing. */

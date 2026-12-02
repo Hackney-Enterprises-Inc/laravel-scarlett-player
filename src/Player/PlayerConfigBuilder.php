@@ -48,7 +48,7 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
      * player.player_version resolves to when that key is null, so it moves with the
      * package and not with a host's config file.
      */
-    public const DEFAULT_PLAYER_VERSION = '1.27.1';
+    public const DEFAULT_PLAYER_VERSION = '1.28.1';
 
     /**
      * The first player version whose CDN directory holds the analytics, share and
@@ -660,7 +660,8 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
         }
 
         $bundle = (string) strtok($this->embedBundleUrl(), '?#');
-        $directory = substr($bundle, 0, (int) strrpos($bundle, '/') + 1);
+        $slash = strrpos($bundle, '/');
+        $directory = $slash === false ? '' : substr($bundle, 0, $slash + 1);
         $extension = $this->embedBundleIsModule() ? '.js' : '.umd.cjs';
 
         return array_map(fn (string $name): string => "{$directory}embed.addon.{$name}{$extension}", $names);
@@ -800,8 +801,11 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
 
         $build = $this->embedBundleFile();
 
-        if ($feature === 'analytics_privacy' && preg_match('/^embed\.(audio|video)\./i', $build)) {
-            throw new InvalidPlayerConfigException('Analytics privacy requires the Full embed build (embed.js or embed.umd.cjs), or module mode.');
+        // The Video and Audio builds take the privacy attributes only through the analytics
+        // addon, which the package loads for a plain pin from 1.28.0 (hasSplitAddons()).
+        if ($feature === 'analytics_privacy' && preg_match('/^embed\.(audio|video)\./i', $build)
+            && ! self::hasSplitAddons($this->playerVersion())) {
+            throw new InvalidPlayerConfigException("Analytics privacy on the Video and Audio embed builds comes from the analytics addon, which the package loads only for a plain pin from 1.28.0 (configured: {$this->playerVersion()}). Set player.player_version to a plain 1.28.0 or later, use the Full embed build (embed.js or embed.umd.cjs), or module mode.");
         }
 
         if (in_array($feature, FeatureMatrix::VIDEO_BUILD_ONLY, true) && str_starts_with(strtolower($build), 'embed.audio')) {

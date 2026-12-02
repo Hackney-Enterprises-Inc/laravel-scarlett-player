@@ -8,12 +8,17 @@ this package's ingest. The group skips unless `SCARLETT_BROWSER=1` is set.
 ## The origins
 
 `BeaconCorsTest.php` runs the real analytics plugin from the pinned
-`@scarlett-player/embed` 1.27.1 bundle (`tests/Fixtures/player/`, see its `PROVENANCE.md`)
-with `beacons.key` set and `apiKey` configured in every case.
+`@scarlett-player/embed` 1.28.1 bundles (`tests/Fixtures/player/`, see its `PROVENANCE.md`)
+with `beacons.key` set and `apiKey` configured in every case. The pages load the
+published `embed.addon.analytics.umd.cjs` after the bundle, the order the package's
+own views print: the 1.28.1 Full build deprecates its bundled analytics and warns
+once per page ("is bundled in this build until 2.0.0") unless the addon has registered
+through `ScarlettPlayer.use('analytics')`, and the Audio build carries no analytics at
+all, so the addon is the only way it beacons.
 
 | Origin | Serves | Why |
 |---|---|---|
-| `http://127.0.0.1:<port>` | the test page, the bundle, a tiny mp4, and the ingest itself | the browser plugin's in-process server: `visit()` rewrites every URL onto it, so the page lives here, and serving the ingest from the same app lets each case set its own `cors` config and read the store directly |
+| `http://127.0.0.1:<port>` | the test pages, the Full and Audio bundles, the analytics addon, a tiny WebM, and the ingest itself | the browser plugin's in-process server: `visit()` rewrites every URL onto it, so the page lives here, and serving the ingest from the same app lets each case set its own `cors` config and read the store directly |
 | `https://127.0.0.1:<free port>` | the `beaconUrl` the page gives the plugin: `support/tls-proxy.mjs`, forwarding to `<port>`; a new free port per test, so a proxy orphaned by a killed run or a previous run's Chromium can never be in the path | the plugin attaches the API key only when `beaconUrl` is `https:` (`analytics/src/helpers.ts` `isHttpsUrl()`, no localhost exception); a different scheme and port is a different origin, so every beacon is cross-origin and preflights |
 
 The build plan's table names three fixed ports (page 8001, ingest 8002, proxy 8443). The
@@ -23,11 +28,25 @@ proxy. The page stays plain http on purpose: an http page may post to an https o
 one certificate meets both. The proxy's default target stays `http://127.0.0.1:8002` for
 running it by hand in front of `vendor/bin/testbench serve --port=8002`.
 
-The three assertions: (1) in-session beacons arrive with `X-API-Key`; (2) with the
+`PartnerFrameAncestorsTest.php` embeds the real partner iframe the minter produced, at
+the proxy. That page is rendered by the package, which at the 1.28.1 pin prints the
+analytics addon after the bundle, derived from the bundle URL by
+`PlayerConfigBuilder::embedAddonUrls()` (the sibling `embed.addon.analytics.umd.cjs`
+beside the `.umd.cjs` bundle), so the test serves that file at the derived path and the
+renders cases assert the order in the served page plus the 1.28.1 `playerVersion` on
+the viewStart.
+
+The assertions: (1) in-session beacons arrive with `X-API-Key`; (2) with the
 credentialed CORS recipe the unload `viewEnd` (`navigator.sendBeacon` on `pagehide`)
 arrives with the key from `?api_key=` and is stored; (3) with `supports_credentials` false
 the unload `viewEnd` never arrives, while (1) still holds and its preflight does reach the
-ingest, so the absence is CORS refusing it and not a beacon that was never sent.
+ingest, so the absence is CORS refusing it and not a beacon that was never sent;
+(4) the addon is the copy that serves the beacons: the page records `use()` calls and
+`console.warn` on `window.__scarlett` in an inline script between the bundle and the
+addon, and the test asserts `use('analytics')` happened and the deprecation notice never
+appeared; (5) a second page without the addon still beacons from the Full bundle's own
+analytics, and the notice does appear; (6) the real Blade component starts the Audio
+build with `data-type="audio"` and beacons through the addon.
 
 The unload is fired as the plugin's own `pagehide` handler on the live page, and the page
 navigates away afterwards (asserting no second `viewEnd`). Navigating first was flaky:
@@ -100,8 +119,12 @@ launch is needed.
 
 ## Test routes
 
-The page routes are registered by the test, not by the package: `/scarlett-browser/page`,
-`/scarlett-browser/away` (the navigation that fires `pagehide`), `/scarlett-browser/embed.umd.cjs`
-and `/scarlett-browser/blank.webm` (VP9: headless Chromium has no H.264). The test reads the in-process server's port from
+The page routes are registered by the test, not by the package: `/scarlett-browser/page`
+(with the analytics addon) and `/scarlett-browser/page-no-addon` (the Full fallback),
+`/scarlett-browser/audio` (the real Blade component, Audio build, `data-type="audio"`),
+`/scarlett-browser/away` (the navigation that fires `pagehide`),
+`/scarlett-browser/embed.umd.cjs`, `/scarlett-browser/embed.audio.umd.cjs` and
+`/scarlett-browser/embed.addon.analytics.umd.cjs` (the pinned 1.28.1 files) and
+`/scarlett-browser/blank.webm` (VP9: headless Chromium has no H.264). The test reads the in-process server's port from
 `Pest\Browser\ServerManager`, an `@internal` class of the plugin, so a plugin upgrade may
 need that line changed.
