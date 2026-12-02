@@ -660,7 +660,8 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
         }
 
         $bundle = (string) strtok($this->embedBundleUrl(), '?#');
-        $directory = substr($bundle, 0, (int) strrpos($bundle, '/') + 1);
+        $slash = strrpos($bundle, '/');
+        $directory = $slash === false ? '' : substr($bundle, 0, $slash + 1);
         $extension = $this->embedBundleIsModule() ? '.js' : '.umd.cjs';
 
         return array_map(fn (string $name): string => "{$directory}embed.addon.{$name}{$extension}", $names);

@@ -43,6 +43,12 @@ function player1281Fixtures(): array
     return $fixtures;
 }
 
+/** @return array<string, mixed> */
+function player1281Sequence(): array
+{
+    return json_decode((string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/wire/1.28.1/_session.sequence.json'), true, 512, JSON_THROW_ON_ERROR);
+}
+
 beforeEach(function (): void {
     $this->usesMigrations();
     config()->set('queue.default', 'sync');
@@ -64,7 +70,7 @@ beforeEach(function (): void {
             ($this->replay1281)($fixture['request'])->assertSuccessful();
         }
 
-        $sequence = json_decode((string) file_get_contents(dirname(__DIR__, 2).'/Fixtures/wire/1.28.1/_session.sequence.json'), true, 512, JSON_THROW_ON_ERROR);
+        $sequence = player1281Sequence();
         expect($sequence['beacons'])->toHaveCount(27);
         foreach ($sequence['beacons'] as $beacon) {
             ($this->replay1281)($beacon['request'])->assertSuccessful();
@@ -89,6 +95,61 @@ it('accepts captured 1.28.1 beacons and persists the full captured session', fun
         ->and((int) $view->dropped_frames_total)->toBe((int) $ended['droppedFramesTotal'])
         ->and($custom)->toMatchArray(['tenant' => 'wire', 'gaugeScale' => 'percent'])
         ->and($custom)->not->toHaveKeys(['startState', 'stalled', 'sentAt']);
+});
+
+it('stores every beacon of the captured session, the sequence included, once per delivered body', function (): void {
+    ($this->replayAll1281)();
+
+    // What the capture sends for the session view, from both sources: the standalone
+    // fixtures and the sequence. The two sets overlap on the beacons both carry, and
+    // ingest keeps one row per event key, the body without sentAt (the hash test below
+    // shows the rule), so a beacon captured twice is one row.
+    $bodies = ['fixtures' => [], 'sequence' => []];
+
+    foreach (player1281Fixtures() as $fixture) {
+        if ($fixture['request']['body']['viewId'] === PLAYER_1281_VIEW) {
+            $bodies['fixtures'][] = $fixture['request']['body'];
+        }
+    }
+
+    foreach (player1281Sequence()['beacons'] as $beacon) {
+        if ($beacon['request']['body']['viewId'] === PLAYER_1281_VIEW) {
+            $bodies['sequence'][] = $beacon['request']['body'];
+        }
+    }
+
+    // One entry per distinct body, deduplicated exactly as the store deduplicates it.
+    $eventNames = function (array $sent): array {
+        $names = [];
+
+        foreach ($sent as $body) {
+            $names[EloquentBeaconStore::eventKey(BeaconPayload::fromArray($body))] = $body['event'];
+        }
+
+        return $names;
+    };
+
+    $fromFixtures = $eventNames($bodies['fixtures']);
+    $fromSequence = $eventNames($bodies['sequence']);
+    $expected = array_count_values($fromFixtures + $fromSequence);
+    $stored = array_count_values(DB::table('scarlett_beacon_events')->where('view_id', PLAYER_1281_VIEW)->pluck('event')->all());
+    ksort($expected);
+    ksort($stored);
+
+    expect($stored)->toBe($expected);
+
+    // The rows only the sequence can put there: its own beacons, whose names the
+    // standalone fixtures cannot reach on their own. Dropping the sequence leaves
+    // each of these names short.
+    $only = array_count_values(array_diff_key($fromSequence, $fromFixtures));
+    $standalone = array_count_values($fromFixtures);
+
+    expect($only)->not->toBe([]);
+
+    foreach ($only as $name => $count) {
+        expect($stored[$name])->toBe($expected[$name])
+            ->and($stored[$name])->toBeGreaterThanOrEqual(($standalone[$name] ?? 0) + $count);
+    }
 });
 
 it('stores the captured refused autoplay as a raw playBlocked and an awaitingTap view', function (): void {
@@ -123,6 +184,7 @@ it('stores the captured stall ceiling as a stalled error row and a played view t
         ->and((bool) $error->fatal)->toBeTrue()
         ->and($view->start_state)->toBe('played')
         ->and($view->exit_type)->toBe('error')
+        ->and($view->qoe_score)->not->toBeNull()
         ->and((float) $view->qoe_score)->toBe(0.0);
 });
 

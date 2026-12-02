@@ -719,7 +719,14 @@ it('refuses analytics privacy on the Video and Audio builds for a pin without ve
     config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
     config()->set('scarlett-player.player.embed_bundle', $bundle);
 
-    ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toArray();
+    try {
+        ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy(true, true)->toArray();
+        $this->fail('The addon guard accepted '.$pin.' on '.$bundle.'.');
+    } catch (InvalidPlayerConfigException $e) {
+        // The guard and the remedy it names.
+        expect($e->getMessage())->toContain('analytics addon')
+            ->and($e->getMessage())->toContain('plain 1.28.0 or later');
+    }
 })->with([
     'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
     'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
@@ -727,14 +734,21 @@ it('refuses analytics privacy on the Video and Audio builds for a pin without ve
     'the previous default pin' => ['1.27.1'],
     'a pre-release' => ['1.28.0-beta.1'],
     'a leading zero on the major' => ['01.28.0'],
-])->throws(InvalidPlayerConfigException::class, 'analytics addon');
+]);
 
 it('refuses either privacy flag alone on the Video and Audio builds for a pin without verifiable addon files', function (string $bundle, string $pin, bool $anonymous, bool $respectDoNotTrack): void {
     config()->set('scarlett-player.player.player_version', $pin);
     config()->set('scarlett-player.player.cdn_url', 'https://cdn.example.test/scarlett-player');
     config()->set('scarlett-player.player.embed_bundle', $bundle);
 
-    ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy($anonymous, $respectDoNotTrack)->toArray();
+    try {
+        ScarlettPlayer::for('video-1')->mode('embed')->withAnalytics()->analyticsPrivacy($anonymous, $respectDoNotTrack)->toArray();
+        $this->fail('The addon guard accepted '.$pin.' on '.$bundle.'.');
+    } catch (InvalidPlayerConfigException $e) {
+        // The guard and the remedy it names.
+        expect($e->getMessage())->toContain('analytics addon')
+            ->and($e->getMessage())->toContain('plain 1.28.0 or later');
+    }
 })->with([
     'Video build' => ['{cdn_url}/v{player_version}/embed.video.js'],
     'Audio build' => ['{cdn_url}/v{player_version}/embed.audio.js'],
@@ -744,7 +758,7 @@ it('refuses either privacy flag alone on the Video and Audio builds for a pin wi
 ])->with([
     'anonymous alone' => [true, false],
     'respect do not track alone' => [false, true],
-])->throws(InvalidPlayerConfigException::class, 'analytics addon');
+]);
 
 it('emits false privacy flags without tripping the guard on a pin without addon files', function (): void {
     config()->set('scarlett-player.player.player_version', '1.27.1');
