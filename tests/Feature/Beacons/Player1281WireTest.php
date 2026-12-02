@@ -136,7 +136,39 @@ it('stores every beacon of the captured session, the sequence included, once per
     ksort($expected);
     ksort($stored);
 
+    // The stored rows themselves, not just the per-name counts: one row can stand
+    // in for another of the same name only if the keys match too, so every
+    // delivered body is shown stored exactly once and nothing else is.
+    $expectedKeys = array_keys($fromFixtures + $fromSequence);
+    $storedKeys = DB::table('scarlett_beacon_events')->where('view_id', PLAYER_1281_VIEW)->pluck('event_key')->all();
+    sort($expectedKeys);
+    sort($storedKeys);
+
+    expect($storedKeys)->toBe($expectedKeys);
+
     expect($stored)->toBe($expected);
+
+    // Independent of the event key: every delivered body carrying a beaconSeq must
+    // have a raw row with the same event name and seq, so a keying regression
+    // cannot shrink the expectation. seq is stored per raw event (bounded and
+    // rounded, and every captured beaconSeq is a small positive integer).
+    $expectedSeqs = [];
+
+    foreach (array_merge($bodies['fixtures'], $bodies['sequence']) as $body) {
+        if (isset($body['beaconSeq'])) {
+            $expectedSeqs[] = $body['event'].':'.$body['beaconSeq'];
+        }
+    }
+
+    $storedSeqs = [];
+
+    foreach (DB::table('scarlett_beacon_events')->where('view_id', PLAYER_1281_VIEW)->get(['event', 'seq']) as $row) {
+        if ($row->seq !== null) {
+            $storedSeqs[] = $row->event.':'.$row->seq;
+        }
+    }
+
+    expect(array_diff($expectedSeqs, $storedSeqs))->toBe([]);
 
     // The rows only the sequence can put there: its own beacons, whose names the
     // standalone fixtures cannot reach on their own. Dropping the sequence leaves
