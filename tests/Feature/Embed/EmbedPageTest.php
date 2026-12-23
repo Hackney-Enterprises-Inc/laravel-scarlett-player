@@ -215,7 +215,7 @@ it('beacons from the embed page when the ingest and its key are configured', fun
         ->assertSee('data-analytics-video-id="video-1"', false)
         ->assertSee('data-analytics-api-key="'.TestCase::BEACON_KEY.'"', false);
 
-    // The default pin (1.28.1) loads the analytics addon after the bundle.
+    // The default pin (1.28.3) loads the analytics addon after the bundle.
     $base = 'https://cdn.example.test/scarlett-player/v'.config('scarlett-player.player.player_version');
 
     expect(embedPageScripts((string) $response->getContent()))->toBe(["{$base}/embed.js", "{$base}/embed.addon.analytics.js"]);
@@ -232,11 +232,11 @@ it('renders the embed page with a configured heartbeat interval, which embed mod
 });
 
 it('keeps clips off the embed page, which has no session or csrf meta tag of the host', function (): void {
-    // The default pin (1.28.1) loads the analytics, share and media-session addons, never clips.
-    expect(config('scarlett-player.player.player_version'))->toBe('1.28.1');
+    // The default pin (1.28.3) loads the analytics, share and media-session addons, never clips.
+    expect(config('scarlett-player.player.player_version'))->toBe('1.28.3');
 
     $content = (string) $this->get('/v/branded?shareUrl='.urlencode('https://anywhere.test/watch'))->assertOk()->getContent();
-    $base = 'https://cdn.example.test/scarlett-player/v1.28.1';
+    $base = 'https://cdn.example.test/scarlett-player/v1.28.3';
 
     expect($content)->not->toContain('data-clips-')
         ->and($content)->not->toContain('data-chapters')
@@ -424,9 +424,9 @@ it('carries both privacy flags and loads the analytics addon after the bundle on
         ->assertSee('data-analytics-anonymous="true"', false)
         ->assertSee('data-analytics-respect-dnt="true"', false);
 
-    // The default pin (1.28.1) loads the analytics addon after the Video bundle.
-    expect(config('scarlett-player.player.player_version'))->toBe('1.28.1');
-    $base = 'https://cdn.example.test/scarlett-player/v1.28.1';
+    // The default pin (1.28.3) loads the analytics addon after the Video bundle.
+    expect(config('scarlett-player.player.player_version'))->toBe('1.28.3');
+    $base = 'https://cdn.example.test/scarlett-player/v1.28.3';
 
     expect(embedPageScripts((string) $response->getContent()))->toBe(["{$base}/embed.video.js", "{$base}/embed.addon.analytics.js"]);
 });

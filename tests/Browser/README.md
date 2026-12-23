@@ -3,15 +3,17 @@
 The `browser` group drives a real Chromium (Pest 4 browser plugin on Playwright) to prove
 what a server-side client cannot: that the analytics plugin's beacons, including the unload
 `viewEnd` sent with `navigator.sendBeacon`, survive the browser's CORS enforcement against
-this package's ingest. The group skips unless `SCARLETT_BROWSER=1` is set.
+this package's ingest. The group skips unless `SCARLETT_BROWSER=1` is set. The CORS
+recipe each case sets now exposes `Retry-After`, so a cross-origin player can read the
+ingest's 429 backoff hint.
 
 ## The origins
 
 `BeaconCorsTest.php` runs the real analytics plugin from the pinned
-`@scarlett-player/embed` 1.28.1 bundles (`tests/Fixtures/player/`, see its `PROVENANCE.md`)
+`@scarlett-player/embed` 1.28.3 bundles (`tests/Fixtures/player/`, see its `PROVENANCE.md`)
 with `beacons.key` set and `apiKey` configured in every case. The pages load the
 published `embed.addon.analytics.umd.cjs` after the bundle, the order the package's
-own views print: the 1.28.1 Full build deprecates its bundled analytics and warns
+own views print: the 1.28.3 Full build deprecates its bundled analytics and warns
 once per page ("is bundled in this build until 2.0.0") unless the addon has registered
 through `ScarlettPlayer.use('analytics')`, and the Audio build carries no analytics at
 all, so the addon is the only way it beacons.
@@ -29,11 +31,11 @@ one certificate meets both. The proxy's default target stays `http://127.0.0.1:8
 running it by hand in front of `vendor/bin/testbench serve --port=8002`.
 
 `PartnerFrameAncestorsTest.php` embeds the real partner iframe the minter produced, at
-the proxy. That page is rendered by the package, which at the 1.28.1 pin prints the
+the proxy. That page is rendered by the package, which at the 1.28.3 pin prints the
 analytics addon after the bundle, derived from the bundle URL by
 `PlayerConfigBuilder::embedAddonUrls()` (the sibling `embed.addon.analytics.umd.cjs`
 beside the `.umd.cjs` bundle), so the test serves that file at the derived path and the
-renders cases assert the order in the served page plus the 1.28.1 `playerVersion` on
+renders cases assert the order in the served page plus the 1.28.3 `playerVersion` on
 the viewStart.
 
 The assertions: (1) in-session beacons arrive with `X-API-Key`; (2) with the
@@ -124,7 +126,7 @@ The page routes are registered by the test, not by the package: `/scarlett-brows
 `/scarlett-browser/audio` (the real Blade component, Audio build, `data-type="audio"`),
 `/scarlett-browser/away` (the navigation that fires `pagehide`),
 `/scarlett-browser/embed.umd.cjs`, `/scarlett-browser/embed.audio.umd.cjs` and
-`/scarlett-browser/embed.addon.analytics.umd.cjs` (the pinned 1.28.1 files) and
+`/scarlett-browser/embed.addon.analytics.umd.cjs` (the pinned 1.28.3 files) and
 `/scarlett-browser/blank.webm` (VP9: headless Chromium has no H.264). The test reads the in-process server's port from
 `Pest\Browser\ServerManager`, an `@internal` class of the plugin, so a plugin upgrade may
 need that line changed.

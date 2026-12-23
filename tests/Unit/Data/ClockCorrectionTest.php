@@ -102,3 +102,19 @@ it('can be stamped again, the newer receipt time winning', function (): void {
     expect($payload->withReceivedAt(Beacons::T0 + 99)->receivedAtMs())->toBe(Beacons::T0 + 99)
         ->and($payload->receivedAtMs())->toBe(Beacons::T0 + 7);
 });
+
+it('cancels a beacon that sat in the player queue for a minute', function (): void {
+    // The event happened at T0; the beacon then sat in the player's queue for 60 s, so
+    // the transport stamped sentAt a minute after timestamp. The offset is the receipt
+    // time minus sentAt (the 40 ms network wait), not minus timestamp, so the queue wait
+    // cancels out: correct() shifts the event time by the network wait only, never by
+    // the 60 s. CLOCK_CAP is the default beacons.max_clock_offset (86400 s) in ms, so
+    // the small offset is applied (sentAt), not rejected.
+    $payload = Beacons::payload('heartbeat', 0, ['sentAt' => Beacons::T0 + 60_000])->withReceivedAt(Beacons::T0 + 60_040);
+
+    $clock = ClockCorrection::for($payload, CLOCK_CAP);
+
+    expect($clock->source)->toBe('sentAt')
+        ->and($clock->offsetMs)->toBe(40)
+        ->and($clock->correct($payload->timestamp))->toBe(Beacons::T0 + 40);
+});

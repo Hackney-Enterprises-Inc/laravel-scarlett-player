@@ -40,7 +40,7 @@ function corsRecipe(array $overrides = []): array
         'allowed_origins' => ['https://embed.example.com'],
         'allowed_origins_patterns' => [],
         'allowed_headers' => ['Content-Type', 'X-API-Key'],
-        'exposed_headers' => [],
+        'exposed_headers' => ['Retry-After'],
         'max_age' => 600,
         'supports_credentials' => true,
         ...$overrides,
