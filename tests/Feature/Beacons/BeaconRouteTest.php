@@ -141,6 +141,55 @@ it('throttles with the scarlett-beacons limiter from beacons.throttle', function
     postBeacon($this, BEACON_URI, Beacons::body('heartbeat', 3), $headers)->assertTooManyRequests();
 });
 
+/*
+ * Player 1.28.2+ reads Retry-After on a 429 to back off. Cross-origin the browser only
+ * lets it read that header when the CORS answer lists it in Access-Control-Expose-Headers,
+ * so the documented recipe carries 'exposed_headers' => ['Retry-After']. The throttled
+ * answer must send Retry-After, and the cors config decides whether it is exposed.
+ */
+it('sends Retry-After on the throttled cross-origin beacon and exposes it only when the cors recipe lists it', function (array $exposedHeaders): void {
+    $this->withScarlettConfig(['beacons.throttle' => '2,1']);
+
+    config()->set('cors', [
+        'paths' => ['api/scarlett/beacons'],
+        'allowed_methods' => ['POST', 'OPTIONS'],
+        'allowed_origins' => ['https://embed.example.com'],
+        'allowed_origins_patterns' => [],
+        'allowed_headers' => ['Content-Type', 'X-API-Key'],
+        'exposed_headers' => $exposedHeaders,
+        'max_age' => 600,
+        'supports_credentials' => true,
+    ]);
+
+    Queue::fake();
+
+    $headers = ['X-API-Key' => TestCase::BEACON_KEY, 'Origin' => 'https://embed.example.com'];
+
+    postBeacon($this, BEACON_URI, Beacons::body('heartbeat', 1), $headers)->assertNoContent();
+    postBeacon($this, BEACON_URI, Beacons::body('heartbeat', 2), $headers)->assertNoContent();
+
+    $throttled = postBeacon($this, BEACON_URI, Beacons::body('heartbeat', 3), $headers);
+
+    $throttled->assertTooManyRequests();
+
+    $retryAfter = $throttled->headers->get('Retry-After');
+
+    expect($retryAfter)->not->toBeNull()
+        ->and((int) $retryAfter)->toBeGreaterThan(0);
+
+    $expose = $throttled->headers->get('Access-Control-Expose-Headers');
+
+    if ($exposedHeaders === ['Retry-After']) {
+        expect($expose)->not->toBeNull()
+            ->and(in_array('Retry-After', array_map('trim', explode(',', (string) $expose)), true))->toBeTrue();
+    } else {
+        expect($expose)->toBeNull();
+    }
+})->with([
+    'the recipe lists Retry-After' => [['Retry-After']],
+    'the recipe lists nothing' => [[]],
+]);
+
 it('registers no beacon route when routes.beacons is off', function (): void {
     $this->withScarlettConfig(['routes.beacons' => false]);
 

@@ -48,7 +48,7 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
      * player.player_version resolves to when that key is null, so it moves with the
      * package and not with a host's config file.
      */
-    public const DEFAULT_PLAYER_VERSION = '1.28.1';
+    public const DEFAULT_PLAYER_VERSION = '1.28.3';
 
     /**
      * The first player version whose CDN directory holds the analytics, share and
@@ -300,6 +300,9 @@ class PlayerConfigBuilder implements Arrayable, JsonSerializable
     /**
      * A heartbeat interval in seconds from config, an attribute or the setter: a number,
      * or a numeric string (an env value). Null and '' mean the player default.
+     *
+     * Player 1.28.2 and later raise any interval under 1000 ms to 1000 ms. Values down
+     * to 0.001 s are still accepted here, for hosts that pin an older player.
      *
      * @throws InvalidPlayerConfigException for anything that is not a number above zero.
      */

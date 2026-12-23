@@ -360,6 +360,17 @@ The route is stateless by necessity: the unload beacon cannot carry a CSRF token
 so it runs in the `api` group with the `scarlett-beacons` rate limiter
 (`beacons.throttle`, default `600,1` per IP; heartbeats are frequent).
 
+**The 1.28.2+ player protects a throttled ingest on its side.** On a 429, a 5xx or a
+network error the beacon is dropped, not retried, and sending backs off. The transport
+keeps a token bucket (burst 15, refill 1 per 500 ms) and a 50-event drop-oldest queue.
+On a 429 it honours `Retry-After`, clamped to 1 s to 300 s. Without a readable
+`Retry-After` (a cross-origin response that does not expose it; see the recipe below),
+failures 1 to 4 back off half to all of 1, 2, 4 and 8 s, and the 5th consecutive failure
+stops all sending for 300 s: the queue is cleared and every new beacon is discarded,
+including the unload `viewEnd`. Hosts behind one NAT IP share the default
+`beacons.throttle` of `600,1`, so many viewers behind one IP can trip the limiter
+together and open each player's circuit.
+
 ### CORS: the complete recipe
 
 An embed iframe on `embed.example.com` beaconing to `app.example.com` is cross-origin. A
@@ -381,10 +392,29 @@ is host-owned config. Use this block:
 'allowed_origins' => ['https://embed.example.com'],   // explicit; never '*' when supports_credentials is true
 'allowed_origins_patterns' => [],
 'allowed_headers' => ['Content-Type', 'X-API-Key'],
-'exposed_headers' => [],
+'exposed_headers' => ['Retry-After'],
 'max_age' => 600,
 'supports_credentials' => true,
 ```
+
+On player 1.28.2 and later `exposed_headers` must list `Retry-After`: the browser hides
+response headers the page cannot read, so without it the player never sees the 429's
+`Retry-After`, falls back to exponential backoff, and after 5 consecutive failures stops
+sending for 300 s, discarding every beacon meanwhile, including the unload `viewEnd`.
+
+**Upgrading from a package release before v0.12.1.** If you followed the older recipe
+(`'exposed_headers' => []`), change that line in your `config/cors.php` to
+`'exposed_headers' => ['Retry-After'],`. Module-mode hosts move their
+`@scarlett-player/*` packages to 1.28.3 too at the default pin: the emitted config says
+`playerVersion` 1.28.3. `scarlett:doctor` does not warn about a missing `Retry-After` in
+`exposed_headers` yet.
+
+**Recovery after a stop.** 300 s after the 5th consecutive failure the next normal beacon
+is the probe: any answer that is not a 429 or 5xx, including a 401 or 422 reject,
+re-enables sending, including the unload `viewEnd`; a 429, 5xx or network error restarts
+the 300 s. Separately, an ordinary unbatched unload (batching off, this package's
+contract) discards queued and earlier not-yet-dispatched beacons and sends only the
+final `viewEnd`.
 
 - **Preflight is unauthenticated.** Laravel's `HandleCors` answers `OPTIONS` as global
   middleware, before the route. `ScarlettApiKey` also lets `OPTIONS` through, so a host
@@ -1034,7 +1064,11 @@ WHERE view_id = ? ORDER BY occurred_at, seq, id;
 Sampling does not consume numbers. A gap means a beacon never reached the stored log
 (for example, lost in transport or dropped by a pipeline), or an event was excluded by
 `beacons.raw_events_except`. With `['heartbeat']` excluded, gaps at heartbeat positions
-are expected and do not mean the view totals are missing those heartbeats.
+are expected and do not mean the view totals are missing those heartbeats. On player
+1.28.2 and later, expect `beaconSeq` gaps and late arrivals from the transport's loss
+rules as well: a 429, 5xx or network error drops the beacon without a retry, backoff
+delays what follows, and an unbatched unload discards queued and earlier not-yet-dispatched
+beacons (see the Beacons section).
 
 Rows from players before 1.19.3 have `seq` NULL and order by time only; `id` is just a
 deterministic tie-breaker and cannot recover their true order within one millisecond.
@@ -1754,11 +1788,11 @@ This table is generated from `Hei\ScarlettPlayer\Player\FeatureMatrix`, the same
 builder enforces (`FeatureMatrix::toMarkdown()`; a test fails if the two differ). A cell
 reading "from player X" is checked against `player.player_version`: below it, asking for that
 feature in embed mode throws `UnsupportedInEmbedMode`, which names the module-mode
-alternative. On the default 1.28.1 (from 1.17.0), embed mode carries clips, chapters and captions; chapters
+alternative. On the default 1.28.3 (from 1.17.0), embed mode carries clips, chapters and captions; chapters
 and clips need the embed's addon files, which the component loads for you.
 
 **Analytics beacons start at the new default pin.** With `player.player_version` at its
-default 1.28.1, Video and Audio build embeds (a component with `data-type="audio"` or
+default 1.28.3, Video and Audio build embeds (a component with `data-type="audio"` or
 `"audio-mini"`) that already have `analytics` enabled and a beacon URL configured start
 sending analytics beacons with no config edit, on a pin of 1.28.0 or later (those builds
 ignored analytics on 1.27.1).
@@ -1817,7 +1851,9 @@ value. The analytics block then carries `heartbeatInterval` in milliseconds, whi
 plugin takes (`2.5` becomes `2500`). Unset, nothing is emitted and the player's own 10 s
 applies. The value must be from 0.001 to 2147483.647 seconds (the longest delay browsers honour
 in `setInterval()`; a longer one fires almost at once); anything else throws
-`InvalidPlayerConfigException`. The
+`InvalidPlayerConfigException`. On player 1.28.2 and later the player floors the
+heartbeat interval at 1000 ms, so a smaller value has no effect on those pins; the
+package still accepts smaller values for older pins. The
 embed bundle has no attribute for it: in embed mode a configured interval is left out and the
 page still renders, while calling `heartbeatInterval()` throws `UnsupportedInEmbedMode`.
 `withClips()` also refuses protected media until you register your own policy for
@@ -2182,6 +2218,14 @@ heartbeats a minute against the `scarlett-beacons` limit (`beacons.throttle`, `6
 a 2 s interval is 30 a minute per player, so a page with several players, or many viewers
 behind one NAT, needs a higher limit. Clip jobs are few, CPU-heavy and slow.
 
+On player 1.28.2 and later the loss rules matter when a page trips that limit: the
+player drops a beacon on a 429, 5xx or network error instead of retrying it, keeps a
+50-event drop-oldest queue, and stops all sending for 300 s after 5 consecutive
+failures, discarding every new beacon in the meantime, including the unload
+`viewEnd`. Hosts behind one NAT IP share the `600,1` limit, so a page with many viewers
+behind one IP can trip it for all of them; see the Beacons section for the full rules
+and the recovery probe.
+
 ### Timeouts: the 330-second arithmetic
 
 `RenderClip::$timeout` is `clips.generators.<driver>.timeout + 30`. With the default
@@ -2347,6 +2391,7 @@ falls through to the bound resolver.
 | `v0.10.1` | 1.22.x through 1.27.x, pinned at 1.27.1 (`player.player_version`, was 1.27.0) | `tests/Fixtures/wire/1.27.1/` (captured by the player harness at 1.27.1; the 1.27.0 set is retained), plus a derived native-reload error in `Player1271Test` (`recapture owed`: the harness runs MSE and cannot take the native reload path) | Verified against the published npm 1.27.1 embed, chapters, share, captions and core packages and the CDN `v1.27.1/` files (all 14 `.js`/`.cjs`, byte-identical to npm): the embed attribute README, `normaliseChapters()`, `buildEmbedSnippet()`, `Chapter` and `CaptionSource` are unchanged from 1.27.0, and the browser test runs the npm 1.27.1 embed bundle. No new wire field, event or column and no migration: a pin and fixtures. A frequency and combination change only: on native HLS the first failed reload of an outage arrives as a non-fatal `error` with `reconnecting: true` and `attempts` (never ends the view); fewer false `stalled` errors on iOS; a native live view can report `isLive: false` after its playlist ends (`is_live` stays true-wins). `player.player_version` now defaults to null and follows the package, so hosts that published the config edit that line once to `env('SCARLETT_PLAYER_VERSION')` (dropping any hard-coded fallback), remove `SCARLETT_PLAYER_VERSION` from `.env` unless they mean to pin, and rebuild the config cache; later upgrades then move the pin by themselves |
 | `v0.11.0` | 1.22.x through 1.27.x, pinned at 1.27.1 (`player.player_version`) | `tests/Fixtures/wire/1.27.1/` retained | Partner embeds: a named partner frames a media on its own domain, with server-side revocation and per-partner attribution (a signed beacon proof sets `scarlett_views.partner_ref`); no player change, the pin stays 1.27.1. Two migrations (`scarlett-migrations-partners`, `scarlett-migrations-partner-ref`); the full `scarlett-migrations` folder holds 12 files (was 10) |
 | `v0.12.0` | 1.22.x through 1.28.x, pinned at 1.28.1 (`player.player_version`, was 1.27.1) | `tests/Fixtures/wire/1.28.1/` (captured from the `v1.28.1` player source by the capture harness on 2026-12-01, 35 files; the 1.27.1 set is retained) | Verified against the published npm 1.28.1 embed, chapters and share packages: the embed attribute README keeps every `data-*` name of 1.27.1, `normaliseChapters()` and `buildEmbedSnippet()` are textually unchanged from 1.27.1, and the published bundles are in `tests/Fixtures/player/1.28.1/`. Addon activation: on a plain pin of 1.28.0 or later the component and the embed page load `embed.addon.analytics`, `embed.addon.share` and `embed.addon.media-session` as configured, so at the new default the Video and Audio builds start sending beacons with no config edit, the package embed page moves its beacons on the Full build from the bundled analytics to the addon (the same beacons on the Full build only) and on a Video `embed_bundle` starts beaconing when analytics is enabled and a beacon URL is configured, on a pin of 1.28.0 or later (an Audio bundle does not start the page at all), and the privacy flags carry on the Video and Audio builds from 1.28.0. Zero migrations. 1.28.1 changes no key and no event on the wire (three metrics vary only in integer versus decimal representation, and the destroy manifest drops one `seeking` entry); the capture runs headless Chromium on MSE with a native MP4 scenario only, so native iOS HLS deferred load, pause release, stall nudge and failed reload still need device captures |
+| `v0.12.1` | 1.22.x through 1.28.x, pinned at 1.28.3 (`player.player_version`, was 1.28.1) | `tests/Fixtures/wire/1.28.3/` (captured from the `v1.28.3` player source by the capture harness on 2026-12-23; the 1.28.1 set is retained) | Verified against the published npm 1.28.3 embed, chapters and share packages and the CDN `v1.28.3/` files (byte-identical). Zero migrations, no new setting. Player changes the package documents: the hide heartbeat fires at most once per 5 s; the terminal stall error's `attempts` now counts stall reconnects; and the 1.28.2 caption fixes (a long native HLS pause keeps the caption choice; players sharing a saved style key no longer overwrite each other). The 1.28.2+ analytics transport drops beacons on a 429, 5xx or network error and stops sending for 300 s after 5 consecutive failures, so the CORS recipe must expose `Retry-After` (see the recipe above) |
 
 Player 1.19.3's `rebufferGraceMs: 0` restores immediate rebuffer counting. Its
 `rebufferStart.timestamp` is the send time, not backdated to the first `waiting`;
@@ -2366,15 +2411,14 @@ The 1.19.1 wire fixture set is fully captured and kept as the replay for 1.19.x 
 The 1.19.3 and `1.22.0-derived` beacon fixtures are derived from the analytics source
 and explicitly marked `derived (recapture owed)`; they do not claim a captured transport
 (the 1.22.0 set was re-verified against the published source). The share-built embed
-iframe fixture is also derived: the 1.27.1 JSON was edited by hand to the 1.28.1 version
-fields (`_about` and `playerVersion`), and the share plugin's snippet template was checked
-to match the published 1.28.1 share plugin (`buildEmbedSnippet()` in its `dist/index.js`,
-textually identical to the 1.27.1 function), because the capture harness has no share
-scenario.
+iframe fixture is also derived: the capture harness has no share scenario, so its JSON was
+edited by hand to the 1.28.3 version fields (`_about` and `playerVersion`), and the share
+plugin's snippet template was checked to match the published 1.28.3 share plugin
+(`buildEmbedSnippet()` in its `dist/index.js`, textually identical to the 1.28.1 function).
 
 The embed bundle location follows `player.embed_bundle`, a template defaulting to
 `{cdn_url}/v{player_version}/embed.js`: the player CDN serves one directory per release
-(for example, `v1.28.1/`) and no `/latest/` alias yet, so the embed bundle is always the pinned version.
+(for example, `v1.28.3/`) and no `/latest/` alias yet, so the embed bundle is always the pinned version.
 
 ## Development
 

@@ -16,7 +16,7 @@ use Symfony\Component\Process\Process;
 
 /*
  * The two-origin beacon test: the real analytics plugin from the
- * pinned @scarlett-player/embed 1.28.1 bundle, in Chromium, beaconing cross-origin to
+ * pinned @scarlett-player/embed 1.28.3 bundle, in Chromium, beaconing cross-origin to
  * this package's ingest over HTTPS, with beacons.key set and apiKey configured in
  * every case.
  *
@@ -36,12 +36,12 @@ use Symfony\Component\Process\Process;
  * (3) with supports_credentials false the unload viewEnd never arrives while (1)
  * still holds; (4) the analytics addon, loaded after the bundle the way the package's
  * own views order them, is the copy that serves the beacons: it registered through
- * ScarlettPlayer.use('analytics') and the 1.28.1 deprecation notice for the bundled
+ * ScarlettPlayer.use('analytics') and the 1.28.3 deprecation notice for the bundled
  * copy never appears; (5) without the addon the Full bundle's own analytics still
  * beacons and the notice does appear; (6) the real Blade component starts the Audio
  * build with data-type="audio" and beacons through the addon.
  *
- * The 1.28.1 Full build still bundles the analytics plugin but deprecates it: a
+ * The 1.28.3 Full build still bundles the analytics plugin but deprecates it: a
  * player that uses the bundled copy warns once per page (create-embed.ts
  * noticeDeprecatedBundled, "is bundled in this build until 2.0.0", a string in the
  * published bundle bytes). Loading the addon replaces the bundled creator silently
@@ -79,7 +79,7 @@ function corsBrowserRecipe(string $pageOrigin, bool $credentials): array
         'allowed_origins' => [$pageOrigin],
         'allowed_origins_patterns' => [],
         'allowed_headers' => ['Content-Type', 'X-API-Key'],
-        'exposed_headers' => [],
+        'exposed_headers' => ['Retry-After'],
         'max_age' => 0,
         'supports_credentials' => $credentials,
     ];
@@ -267,9 +267,9 @@ beforeEach(function (): void {
     Route::get('/scarlett-browser/page', fn () => response(corsPage($this->proxyAddress), 200, ['Content-Type' => 'text/html; charset=utf-8']));
     Route::get('/scarlett-browser/page-no-addon', fn () => response(corsPage($this->proxyAddress, addon: false), 200, ['Content-Type' => 'text/html; charset=utf-8']));
     Route::get('/scarlett-browser/away', fn () => response('<!doctype html><title>away</title>', 200, ['Content-Type' => 'text/html']));
-    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
-    Route::get('/scarlett-browser/embed.addon.analytics.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.addon.analytics.umd.cjs', ['Content-Type' => 'application/javascript']));
-    Route::get('/scarlett-browser/embed.audio.umd.cjs', fn () => response()->file($fixtures.'/1.28.1/embed.audio.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.umd.cjs', fn () => response()->file($fixtures.'/1.28.3/embed.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.addon.analytics.umd.cjs', fn () => response()->file($fixtures.'/1.28.3/embed.addon.analytics.umd.cjs', ['Content-Type' => 'application/javascript']));
+    Route::get('/scarlett-browser/embed.audio.umd.cjs', fn () => response()->file($fixtures.'/1.28.3/embed.audio.umd.cjs', ['Content-Type' => 'application/javascript']));
     // VP9/WebM, not H.264: headless Chromium has no proprietary codecs, and from 1.17.0
     // the player refuses an mp4 it cannot play with a fatal error, whose viewEnd
     // (exitType error, sent by fetch) ends the view before the unload path runs.
@@ -360,7 +360,7 @@ it('receives the unload viewEnd with the key from ?api_key= under the credential
         ->and($viewStart['status'])->toBe(204);
 
     // (4) The addon, not the bundled copy, serves the beacons: it registered through
-    // use('analytics') before the player was created, and the 1.28.1 deprecation
+    // use('analytics') before the player was created, and the 1.28.3 deprecation
     // notice for the bundled copy never appeared.
     $signals = corsSignals($page);
 
@@ -383,7 +383,7 @@ it('receives the unload viewEnd with the key from ?api_key= under the credential
 
     expect($view->ended_at)->not->toBeNull()
         ->and($view->exit_type)->toBe('abandoned')
-        ->and($view->player_version)->toBe('1.28.1')
+        ->and($view->player_version)->toBe('1.28.3')
         ->and(DB::table('scarlett_beacon_events')->where('event', 'viewEnd')->count())->toBe(1);
 
     // Player 1.22.0: the unload viewEnd carries the full field set (no longer a subset),
@@ -462,7 +462,7 @@ it('still beacons from the Full bundle without the addon, and the bundle says it
 
     $signals = corsSignals($page);
 
-    // The 1.28.1 Full build warns once per page that its bundled analytics is on its
+    // The 1.28.3 Full build warns once per page that its bundled analytics is on its
     // way out (create-embed.ts noticeDeprecatedBundled); the string is in the
     // published bundle bytes. No addon loaded, so nothing registered through use().
     expect(array_filter($signals['warns'], fn (string $warn): bool => str_contains($warn, 'is bundled in this build until 2.0.0')))->not->toBe([])
@@ -515,5 +515,5 @@ it('starts the Audio build from the real Blade component and beacons through the
 
     $view = DB::table('scarlett_views')->where('video_id', CORS_AUDIO)->sole();
 
-    expect($view->player_version)->toBe('1.28.1');
+    expect($view->player_version)->toBe('1.28.3');
 });

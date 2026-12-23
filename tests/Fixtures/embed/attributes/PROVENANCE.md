@@ -6,7 +6,7 @@ documents; the tests check every emitted name against this copy.
 
 | File | Player | Source | State |
 |---|---|---|---|
-| `1.28.1/README.md` | 1.28.1 | `package/README.md` from `npm pack @scarlett-player/embed@1.28.1` (tarball sha256 `7c3ea81032504a3250f60034b99b8ac378a3efcca3bfb914098155782c9cc7b8`), 2026-12-01 | verbatim, sha256 `fadaf25208069c93cc115b30e73b9ef6532bb2c81b3cce76a67b6d50e6844c66` |
+| `1.28.3/README.md` | 1.28.3 | `package/README.md` from `npm pack @scarlett-player/embed@1.28.3` (tarball sha256 `65045830f6aa8c654a0a26349b9d78e56f3485eea44005ed65b028074188fd1e`), 2026-12-23 | verbatim, sha256 `71f19010d681812d6c408d1f2d0c5dcb1ea64fcf1f5ee7c7fd551ce94a4acce8` |
 
 Re-take it from the published package when the player pin moves.
 
@@ -41,3 +41,8 @@ copy and adds the `data-captions-*` style attributes (which the package does not
 analytics attributes heading now says they apply to the Full build or any build with the
 analytics addon; it also adds playlist controls and addon migration table headings. The 1.27.1
 copy (sha256 `89db9921...d121`) was removed.
+
+Repin to 1.28.3 (2026-12-23): verified against npm 1.28.3 and the CDN `v1.28.3/` files,
+byte-identical (the `.js`/`.cjs` files; the README ships in the npm tarball). The published 1.28.3
+README keeps every `data-*` name of the 1.28.1 copy; the only differences are two prose additions
+about captions. The 1.28.1 copy (sha256 `fadaf252...4c66`) was removed.
